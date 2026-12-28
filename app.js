@@ -168,19 +168,43 @@
 
   async function start(error) {               // choisit le bon écran d'après l'état du serveur
     const st = stored();
+    if (S.preview) { S.preview = false; S.catalogue = null; S.ias = null; S.page = "home"; S.sub.models = "mine"; $("app").classList.remove("preview"); }
     S.url = st.url || "https://api.nexoagi.fr";
     $("f-url").value = S.url;
     screen("wait", "Connexion au serveur…", "", { error });
     let e;
     try { e = await api("/auth/etat", "GET", undefined, true); }
     catch (err) {
-      if (err.status === 404 || err.status === 401) return screen("old", "Serveur à mettre à jour", "Le Jetson a encore l'ancienne version : copie le nouveau server.py puis lance « sudo python3 server.py install ».", { other: ["Réessayer", () => start()] });
-      return screen("off", "Serveur injoignable", err.status === 403 ? "Ce serveur n'accepte pas ce site." : "Vérifie que le Jetson est allumé et connecté à Internet.", { other: ["Réessayer", () => start()] });
+      const retry = { btn: "Voir les modèles", other: ["Réessayer la connexion", () => start()] };
+      if (err.status === 403) return screen("prepare", "Serveur injoignable", "Ce serveur n'accepte pas ce site.", retry);
+      if (stored().appareil) return screen("prepare", "Serveur injoignable", "Vérifie que le Jetson est allumé et connecté à Internet.", retry);
+      return screen("prepare", "En attendant ton Jetson", "Tu peux déjà voir tous les modèles et leurs vrais exemples. La création de ton compte apparaîtra ici dès que ton Jetson sera prêt.", retry);
     }
     L.min = e.code_min || 6;
     if (!e.compte) return askCreate(e);
     if (stored().appareil) return askReturn(error);
     askPassage(1, "", error);
+  }
+  // Sans Jetson : catalogue, exemples et puissance, depuis une copie rangée avec le site. Aucune donnée du serveur, rien à installer.
+  async function preview() {
+    try {
+      if (!window.NEXO_CATALOGUE) await new Promise((ok, no) => {
+        const s = h("script", null, null, document.head);
+        s.onload = ok; s.onerror = () => { s.remove(); no(new Error("Le catalogue n'a pas pu se charger. Réessaie.")); };
+        s.src = "exemples/catalogue.js";
+      });
+    } catch (e) { $("login-error").textContent = e.message; return; }
+    S.preview = true;
+    S.catalogue = window.NEXO_CATALOGUE;
+    S.ias = { ias: [], moteurs: {} };
+    S.page = "models"; S.sub.models = "ex";
+    $("login").hidden = true;
+    $("app").hidden = false;
+    $("app").classList.add("preview");
+    $("srv-dot").className = "dot off";
+    $("srv-text").textContent = "Sans Jetson";
+    render();
+    window.scrollTo(0, 0);
   }
   function askCreate(e) {
     if (!e.creation_s) {
@@ -224,6 +248,7 @@
     const err = $("login-error"), b = $("login-btn");
     if (b.hidden || b.disabled) return;
     err.textContent = "";
+    if (L.mode === "prepare") { b.disabled = true; await preview(); b.disabled = false; return; }
     const codes = (L.codes || []).map(i => i.value.trim());
     if (L.mode === "create") {
       if (codes.some(c => c.length < L.min)) { err.textContent = `Chaque code doit avoir ${L.min} caractères ou plus.`; return; }
@@ -795,7 +820,12 @@
   function renderModelsPage(soft) {
     if (soft && S.ias && $("ias-box")) return loadIas();
     const p = page();
-    seg(p, [["mine", "Mes IA"], ["cat", "Ajouter"], ["ex", "Exemples"], ["power", "Puissance"]], S.sub.models, k => { S.sub.models = k; render(); });
+    if (S.preview) {
+      const r = h("div", "preview-bar", null, p);
+      h("span", "small", "Tu prépares sans ton Jetson.", r);
+      btn("Se connecter", "sm", () => start(), r);
+    }
+    seg(p, (S.preview ? [] : [["mine", "Mes IA"]]).concat([["cat", S.preview ? "Catalogue" : "Ajouter"], ["ex", "Exemples"], ["power", "Puissance"]]), S.sub.models, k => { S.sub.models = k; render(); });
     ({ mine: modelsMine, cat: modelsCatalogue, ex: modelsExamples, power: modelsPower })[S.sub.models](p);
   }
   async function loadIas() {
@@ -805,7 +835,7 @@
     if (gen === S.renderGen && S.page === "models" && S.sub.models === "mine") drawIas();
   }
   async function loadCatalogue(force) {
-    if (!S.catalogue || force) S.catalogue = await api("/ia/catalogue");
+    if (!S.preview && (!S.catalogue || force)) S.catalogue = await api("/ia/catalogue");
     return S.catalogue;
   }
   const busyIa = i => i.installation && !["ready", "error", "absent"].includes(i.installation.state);
@@ -944,7 +974,7 @@
       const a = h("a", "link small", "Hugging Face", legal.appendChild(document.createTextNode(" ")) && legal);
       a.href = "https://huggingface.co/" + m.repo; a.target = "_blank"; a.rel = "noopener noreferrer";
     }
-    if (m.installe) return;
+    if (m.installe || S.preview) return;
     const b = btn(m.moteur_ok ? "Installer" : "Moteur absent", "sm" + (m.moteur_ok ? " primary" : ""), () => installForm(m), act);
     if (!m.moteur_ok) b.addEventListener("click", ev => { ev.stopImmediatePropagation(); }, true);
     if (!m.moteur_ok) { b.disabled = true; h("p", "muted small", `Il faut le moteur ${m.moteur}. Sur le Jetson : sudo python3 server.py install`, c); }
@@ -1051,7 +1081,7 @@
     const box = h("div", "page", null, p);
     empty(box, "Chargement…");
     const gen = S.renderGen;
-    Promise.all([loadCatalogue(), api("/ia")]).then(([cat, ias]) => {
+    Promise.all([loadCatalogue(), S.preview ? S.ias : api("/ia")]).then(([cat, ias]) => {
       if (gen !== S.renderGen) return;
       S.ias = ias;
       box.textContent = "";
@@ -1078,6 +1108,7 @@
       add("Débit mémoire", `${J.bande_passante_go_s} Go/s`);
       add("Calcul", `${J.tops_int8} TOPS (INT8)`);
       add("Un paramètre en Q8", `${String(J.octets_par_param_q8).replace(".", ",")} octet`);
+      if (S.preview) return;
       const c3 = card(box, "Calculé et mesuré", "Vraie vitesse sur ton Jetson, mesurée après chaque installation");
       const done = ias.ias.filter(i => i.mesure);
       if (!done.length) empty(c3, "Aucune mesure pour l'instant.");

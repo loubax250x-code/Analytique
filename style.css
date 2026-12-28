@@ -269,6 +269,11 @@ select.input { padding-right: 30px; }
 .link { white-space: nowrap; color: var(--accent); font-weight: 600; text-decoration: none; margin-left: 6px; }
 .link:hover { text-decoration: underline; }
 
+/* préparation sans Jetson : une seule page, pas de menu du bas */
+.app.preview .nav { display: none; }
+.preview-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 12px;
+  background: var(--accent-soft); }
+
 /* exemples : vrais résultats des modèles */
 .ex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 10px; }
 .ex-strip { display: flex; gap: 8px; margin-top: 12px; overflow-x: auto; scrollbar-width: none; }
