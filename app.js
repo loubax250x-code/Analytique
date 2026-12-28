@@ -1,10 +1,10 @@
 /* Analytique NEXO : tableau de bord administrateur du serveur NEXO.
    Sécurité :
-   - le jeton admin n'est jamais écrit en clair : s'il est retenu, il est chiffré (AES-GCM)
-     avec ton code de verrouillage (PBKDF2, 310 000 tours) ; il n'existe en clair qu'en mémoire.
-   - tout ce qui vient du serveur (pseudos, messages, signalements…) est affiché avec textContent :
+   - un seul compte existe, créé une fois sur le serveur ; 3 passages, un code chacun. Les codes ne sont jamais gardés ici.
+   - ce téléphone ne garde qu'un « jeton d'appareil » : sans le code 1, il n'ouvre rien, et 5 erreurs le rendent inutile.
+   - tout ce qui vient du serveur (pseudos, messages, noms de modèles…) est affiché avec textContent :
      un pseudo piégé ne peut pas exécuter de script ici.
-   - l'appli se verrouille après 10 minutes en arrière-plan. */
+   - l'appli se verrouille après 10 minutes d'absence. */
 (function () {
   "use strict";
 
@@ -60,6 +60,7 @@
     if (s < 86400) return `${Math.floor(s / 3600)} h ${pad(Math.floor((s % 3600) / 60))}`;
     return `${Math.floor(s / 86400)} j ${Math.floor((s % 86400) / 3600)} h`;
   }
+  function goDisk(mo) { return (mo / 1000).toLocaleString("fr-FR", { maximumFractionDigits: mo < 10000 ? 1 : 0 }) + " Go"; }
   function go(mb) { return (mb / 1024).toLocaleString("fr-FR", { maximumFractionDigits: 2, minimumFractionDigits: 1 }) + " Go"; }
   function toast(msg) {
     const t = $("toast");
@@ -68,46 +69,52 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(() => { t.hidden = true; }, 2600);
   }
-  const MODEL_COLOR = { zephyr: "--s1", oxygene: "--s2", elisa: "--s3" };
-  const MODEL_NAME = { zephyr: "ZÉPHYR", oxygene: "OXYGÈNE", elisa: "ELISA" };
+  // une couleur par rôle (jamais par rang) : OXYGÈNE 1 et OXYGÈNE 2 ont la même
+  const ROLES = {
+    zephyr: ["ZÉPHYR", "--s1", "Discussion"], oxygene: ["OXYGÈNE", "--s2", "Code"], elisa: ["ELISA", "--s3", "Image"],
+    fred: ["FRED", "--s4", "Vidéo"], haywen: ["HAYWEN", "--s5", "Photo vers 3D"], quyn: ["QUYN", "--s6", "Inspection d'image"],
+  };
+  const roleOf = slug => String(slug || "").replace(/-\d+$/, "");
+  const colorOf = slug => (ROLES[roleOf(slug)] || [])[1] || "--axis";
+  const nameOf = slug => {
+    const r = ROLES[roleOf(slug)], n = /-(\d+)$/.exec(slug || "");
+    return r ? `${r[0]} ${n ? n[1] : 1}` : String(slug || "?");
+  };
   const EFFORT = { faible: "Faible", moyen: "Moyen", eleve: "Élevé" };
 
-  // ------------------------------------------------------------------ stockage chiffré du jeton
-  const STORE = "nexo_analytique_v1";
+  // ------------------------------------------------------------------ ce qui reste sur ce téléphone
+  const STORE = "nexo_analytique_v2";                 // { url, appareil } : jamais un code
+  const SESSION = "nexo_analytique_session";          // session en cours, le temps que l'onglet reste ouvert
   const THEME = "nexo_analytique_theme";
-  const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
-  const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-  async function keyFrom(pin, salt) {
-    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveKey"]);
-    return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" }, base,
-      { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const ABSENCE = 10 * 60 * 1000;
+  localStorage.removeItem("nexo_analytique_v1");      // ancien jeton administrateur : il ne sert plus
+  function stored() { try { return JSON.parse(localStorage.getItem(STORE) || "null") || {}; } catch (e) { return {}; } }
+  function keep(change) { localStorage.setItem(STORE, JSON.stringify(Object.assign(stored(), change))); }
+  function keepSession() {
+    if (S.token) sessionStorage.setItem(SESSION, JSON.stringify({ t: S.token, vu: Date.now() }));
+    else sessionStorage.removeItem(SESSION);
   }
-  async function seal(data, pin) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await keyFrom(pin, salt),
-      new TextEncoder().encode(JSON.stringify(data)));
-    return { v: 1, salt: b64(salt), iv: b64(iv), ct: b64(ct), fails: 0 };
-  }
-  async function unseal(blob, pin) {
-    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(blob.iv) }, await keyFrom(pin, unb64(blob.salt)),
-      unb64(blob.ct));
-    return JSON.parse(new TextDecoder().decode(pt));
-  }
-  function stored() { try { return JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { return null; } }
+  const deviceName = () => {
+    const u = navigator.userAgent;
+    const os = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Téléphone Android" : /Windows/.test(u) ? "PC Windows"
+      : /Mac/.test(u) ? "Mac" : /Linux/.test(u) ? "PC Linux" : "Appareil";
+    return os + (/Firefox/.test(u) ? " · Firefox" : /Edg\//.test(u) ? " · Edge" : /Chrome/.test(u) ? " · Chrome" : /Safari/.test(u) ? " · Safari" : "");
+  };
 
   // ------------------------------------------------------------------ état
   const S = {
-    url: "", token: "", page: "home", sub: { stats: "req", manage: "mod" },
+    url: "", token: "", page: "home", sub: { stats: "req", manage: "mod", models: "mine" },
+    catRole: "zephyr", catQuery: "", catalogue: null, ias: null, name: "",
     events: [], lastId: 0, unseenLive: 0, overview: null, statsDays: 30, sysMinutes: 60,
     liveFilter: "all", accQuery: "", accSort: "recent", timers: [], hiddenAt: 0, renderGen: 0,
   };
 
   // ------------------------------------------------------------------ API
   class ApiError extends Error { constructor(status, body) { super((body && (body.message || body.error)) || ("HTTP " + status)); this.status = status; this.body = body; } }
-  async function api(path, method, body) {
+  async function api(path, method, body, libre) {          // libre : pages de connexion, sans session
     const opts = { method: method || "GET", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
-      headers: { "Authorization": "Bearer " + S.token } };
+      headers: {} };
+    if (S.token) opts.headers["Authorization"] = "Bearer " + S.token;
     if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
     let r;
     try {
@@ -118,98 +125,156 @@
     }
     let j = null;
     try { j = await r.json(); } catch (e) { j = null; }
-    if (r.status === 401) { lock("Jeton refusé par le serveur."); throw new ApiError(401, j); }
+    if (r.status === 401 && !libre) { if (S.token) lock("Session terminée : entre ton code."); throw new ApiError(401, j); }
     if (!r.ok) throw new ApiError(r.status, j);
+    if (S.token) keepSession();
     return j;
   }
 
   // ------------------------------------------------------------------ connexion / verrouillage
-  function showLogin(mode, error) {
+  const L = { mode: "", step: 1, ticket: "", min: 6 };
+  function field(label, opts) {
+    const f = h("div", "field", null, $("login-fields"));
+    const lb = h("label", null, label, f);
+    const i = h("input", "input", null, f);
+    i.id = "lf-" + $("login-fields").children.length;
+    lb.htmlFor = i.id;
+    Object.assign(i, { type: "password", autocomplete: "off", spellcheck: false, maxLength: 64 }, opts);
+    i.setAttribute("autocapitalize", "off");
+    return i;
+  }
+  function screen(mode, title, sub, o) {
+    o = o || {};
+    L.mode = mode;
     $("app").hidden = true;
     $("login").hidden = false;
-    const blob = stored();
-    const unlock = mode !== "full" && blob;
-    $("login-full").hidden = !!unlock;
-    $("login-forget").hidden = !unlock;
-    $("login-title").textContent = unlock ? "Déverrouiller" : "Connexion au serveur";
-    $("login-sub").hidden = !!unlock;
-    $("pin-label").textContent = unlock ? "Code de verrouillage" : "Code de verrouillage (6 caractères ou plus)";
-    $("login-btn").textContent = unlock ? "Déverrouiller" : "Se connecter";
-    $("login-error").textContent = error || "";
-    $("f-pin").value = "";
-    syncPinField();
-    setTimeout(() => (unlock ? $("f-pin") : $("f-token")).focus(), 50);
+    $("login-title").textContent = title;
+    $("login-sub").textContent = sub || "";
+    $("login-fields").textContent = "";
+    $("login-error").textContent = o.error || "";
+    $("login-btn").hidden = !o.btn;
+    $("login-btn").textContent = o.btn || "";
+    const other = $("login-other");
+    other.hidden = !o.other;
+    other.textContent = o.other ? o.other[0] : "";
+    other.onclick = o.other ? o.other[1] : null;
+    $("passages").hidden = !o.step;
+    [...$("passages").children].forEach((li, i) => {
+      li.className = i + 1 < o.step ? "done" : i + 1 === o.step ? "now" : "";
+      li.setAttribute("aria-label", `Passage ${i + 1}` + (i + 1 < o.step ? " réussi" : ""));
+    });
   }
-  function syncPinField() {
-    const unlock = $("login-full").hidden;
-    $("pin-field").hidden = !unlock && !$("f-remember").checked;
+  function focusFirst() { const i = $("login-fields").querySelector("input"); if (i) setTimeout(() => i.focus(), 60); }
+
+  async function start(error) {               // choisit le bon écran d'après l'état du serveur
+    const st = stored();
+    S.url = st.url || "https://api.nexoagi.fr";
+    $("f-url").value = S.url;
+    screen("wait", "Connexion au serveur…", "", { error });
+    let e;
+    try { e = await api("/auth/etat", "GET", undefined, true); }
+    catch (err) {
+      if (err.status === 404 || err.status === 401) return screen("old", "Serveur à mettre à jour", "Le Jetson a encore l'ancienne version : copie le nouveau server.py puis lance « sudo python3 server.py install ».", { other: ["Réessayer", () => start()] });
+      return screen("off", "Serveur injoignable", err.status === 403 ? "Ce serveur n'accepte pas ce site." : "Vérifie que le Jetson est allumé et connecté à Internet.", { other: ["Réessayer", () => start()] });
+    }
+    L.min = e.code_min || 6;
+    if (!e.compte) return askCreate(e);
+    if (stored().appareil) return askReturn(error);
+    askPassage(1, "", error);
   }
-  $("f-remember").addEventListener("change", syncPinField);
-  $("login-forget").addEventListener("click", () => {
-    localStorage.removeItem(STORE);
-    showLogin("full");
-  });
+  function askCreate(e) {
+    if (!e.creation_s) {
+      return screen("closed", "Aucun compte", "La création est fermée. Sur le Jetson, lance : sudo python3 server.py reset-compte. Tu auras 1 heure pour créer ton compte unique.", { other: ["Réessayer", () => start()] });
+    }
+    if (!e.maison) {
+      return screen("away", "Connecte-toi à la maison", "Le compte unique ne peut être créé que depuis la même box que le Jetson. Passe sur le Wi-Fi de la maison (coupe la 4G/5G et le VPN), puis réessaie.", { other: ["Réessayer", () => start()] });
+    }
+    screen("create", "Crée ton compte unique", `C'est le seul compte : ensuite, plus personne ne pourra en créer. Choisis 3 codes différents (${L.min} caractères ou plus) et note-les.`,
+      { btn: "Créer mon compte" });
+    L.name = field("Ton pseudo", { type: "text", maxLength: 24 });
+    L.codes = [1, 2, 3].map(n => field(`Code du passage ${n}`, { type: "text" }));
+    const ck = h("label", "check", null, $("login-fields"));
+    L.noted = h("input", null, null, ck); L.noted.type = "checkbox";
+    ck.appendChild(document.createTextNode("J'ai noté mes 3 codes"));
+    focusFirst();
+  }
+  function askPassage(step, ticket, error) {
+    L.step = step; L.ticket = ticket;
+    screen("passage", `Passage ${step} sur 3`, step === 1 ? "Entre ton premier code." : step === 2 ? "Bien. Maintenant, le deuxième." : "Dernier code.",
+      { btn: step === 3 ? "Entrer" : "Continuer", step, error });
+    L.codes = [field(`Code ${step}`)];
+    focusFirst();
+  }
+  function askReturn(error) {
+    screen("return", "Te revoilà", "Cet appareil est connu : ton premier code suffit.", { btn: "Entrer", error,
+      other: ["Oublier cet appareil", () => { keep({ appareil: "" }); start(); }] });
+    L.codes = [field("Code 1")];
+    focusFirst();
+  }
+  function opened(j) {
+    if (j.appareil) keep({ url: S.url, appareil: j.appareil });
+    S.token = j.session;
+    S.name = j.nom;
+    keepSession();
+    $("login-fields").textContent = "";
+    startApp();
+  }
   $("login-form").addEventListener("submit", async ev => {
     ev.preventDefault();
-    const err = $("login-error");
+    const err = $("login-error"), b = $("login-btn");
+    if (b.hidden || b.disabled) return;
     err.textContent = "";
-    $("login-btn").disabled = true;
+    const codes = (L.codes || []).map(i => i.value.trim());
+    if (L.mode === "create") {
+      if (codes.some(c => c.length < L.min)) { err.textContent = `Chaque code doit avoir ${L.min} caractères ou plus.`; return; }
+      if (new Set(codes.map(c => c.toLowerCase())).size < 3) { err.textContent = "Les 3 codes doivent être différents."; return; }
+      if (!L.noted.checked) { err.textContent = "Note tes 3 codes, puis coche la case : personne ne pourra te les redonner."; return; }
+    } else if (!codes[0]) return;
+    b.disabled = true;
     try {
-      const blob = stored();
-      if (!$("login-full").hidden || !blob) {
-        let url = $("f-url").value.trim().replace(/\/+$/, "");
-        const token = $("f-token").value.trim();
-        if (!/^https:\/\/[^\s/]+(\/.*)?$/.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url)) {
-          throw new Error("L'adresse doit commencer par https://");
-        }
-        if (!/^nxa_[\w-]{20,}$/.test(token)) throw new Error("Le jeton doit commencer par nxa_");
-        const remember = $("f-remember").checked;
-        const pin = $("f-pin").value;
-        if (remember && pin.length < 6) throw new Error("Choisis un code de 6 caractères ou plus.");
-        S.url = url; S.token = token;
-        await api("/overview");
-        if (remember) localStorage.setItem(STORE, JSON.stringify(await seal({ url, token }, pin)));
-        $("f-token").value = "";
+      if (L.mode === "create") {
+        opened(await api("/auth/creer", "POST", { nom: L.name.value.trim(), codes, appareil: deviceName() }, true));
+        toast("Ton compte unique est créé");
+      } else if (L.mode === "return") {
+        opened(await api("/auth/reprise", "POST", { appareil: stored().appareil, code: codes[0] }, true));
       } else {
-        let data;
-        try {
-          data = await unseal(blob, $("f-pin").value);
-        } catch (e) {
-          blob.fails = (blob.fails || 0) + 1;
-          if (blob.fails >= 5) {
-            localStorage.removeItem(STORE);
-            showLogin("full", "5 codes faux : le jeton a été effacé de ce téléphone. Reconnecte-toi.");
-            return;
-          }
-          localStorage.setItem(STORE, JSON.stringify(blob));
-          throw new Error(`Code incorrect (${5 - blob.fails} essai(s) restant(s)).`);
-        }
-        if (blob.fails) { blob.fails = 0; localStorage.setItem(STORE, JSON.stringify(blob)); }
-        S.url = data.url; S.token = data.token;
-        await api("/overview");
+        const j = await api("/auth/passage", "POST", { etape: L.step, code: codes[0], ticket: L.ticket, appareil: deviceName() }, true);
+        if (j.session) opened(j); else askPassage(j.etape, j.ticket);
       }
-      $("f-pin").value = "";
-      startApp();
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 401)) {
-        err.textContent = e instanceof ApiError && e.status === 429 ? "Trop d'essais : le serveur bloque 15 minutes." : e.message;
-      }
+      const why = e.body && e.body.error;
+      if (why === "inconnu") { keep({ appareil: "" }); askPassage(1, "", e.message); }
+      else if (why === "recommence" || (why === "code" && L.mode === "passage" && L.step > 1)) askPassage(1, "", e.message);
+      else if (why === "existe" || why === "ferme" || why === "maison") start(e.message);
+      else { err.textContent = e.message; if (L.mode !== "create" && L.codes) { L.codes[0].value = ""; focusFirst(); } }
     } finally {
-      $("login-btn").disabled = false;
+      b.disabled = false;
     }
+  });
+  $("f-url-ok").addEventListener("click", () => {
+    const url = $("f-url").value.trim().replace(/\/+$/, "");
+    if (!/^https:\/\/[^\s/]+(\/.*)?$/.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url)) {
+      $("login-error").textContent = "L'adresse doit commencer par https://";
+      return;
+    }
+    keep(url === stored().url ? { url } : { url, appareil: "" });      // un autre serveur ne reçoit pas le jeton de celui-ci
+    $("login-url").open = false;
+    start();
   });
 
   function lock(msg) {
+    if (S.token) api("/auth/quitter", "POST", {}, true).catch(() => { /* la session s'éteint aussi toute seule */ });
     S.token = "";
+    keepSession();
     S.timers.forEach(clearInterval);
     S.timers = [];
     closeSheet();
     $("main").textContent = "";
-    showLogin(msg && /refusé/.test(msg) ? "full" : "unlock", msg);
+    start(msg);
   }
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { S.hiddenAt = Date.now(); return; }
-    if (S.token && S.hiddenAt && Date.now() - S.hiddenAt > 10 * 60 * 1000 && stored()) lock("Verrouillé après 10 minutes d'absence.");
+    if (S.token && S.hiddenAt && Date.now() - S.hiddenAt > ABSENCE) lock("Verrouillé après 10 minutes d'absence.");
     else if (S.token) refreshCurrent(true);
   });
 
@@ -229,7 +294,7 @@
   });
 
   // ------------------------------------------------------------------ navigation
-  const TITLES = { home: "Accueil", stats: "Statistiques", live: "En direct", accounts: "Comptes", manage: "Gestion" };
+  const TITLES = { home: "Accueil", stats: "Statistiques", live: "En direct", models: "Modèles", accounts: "Comptes", manage: "Gestion" };
   document.querySelectorAll(".nav button").forEach(b => b.addEventListener("click", () => {
     S.page = b.dataset.page;
     if (S.page === "live") { S.unseenLive = 0; updateBadges(); }
@@ -249,6 +314,9 @@
     const bm = $("badge-manage");
     bm.hidden = !n;
     bm.textContent = n;
+    const inst = S.ias ? S.ias.ias.filter(busyIa).length : 0;
+    $("badge-models").hidden = !inst;
+    $("badge-models").textContent = inst;
   }
 
   function startApp() {
@@ -259,7 +327,11 @@
     S.timers = [
       setInterval(pollEvents, 4000),
       setInterval(() => { if (!document.hidden) loadOverview(); }, 10000),
+      setInterval(() => {                                      // pendant une installation ou une mesure
+        if (!document.hidden && S.ias && S.ias.ias.some(i => busyIa(i) || i.mesure_en_cours)) loadIas();
+      }, 3000),
     ];
+    loadIas();
     pollEvents();
     loadOverview().then(render);
     render();
@@ -284,7 +356,7 @@
       b.setAttribute("aria-current", b.dataset.page === S.page ? "page" : "false"));
     $("page-title").textContent = TITLES[S.page];
     S.renderGen++;
-    ({ home: renderHome, stats: renderStats, live: renderLive, accounts: renderAccounts, manage: renderManage })[S.page](soft);
+    ({ home: renderHome, stats: renderStats, live: renderLive, models: renderModelsPage, accounts: renderAccounts, manage: renderManage })[S.page](soft);
   }
   function page() {
     const main = $("main");
@@ -321,6 +393,10 @@
     like: ["J'aime", "good", "oth", "M7 10v11H3V10zM7 10l4-7a2 2 0 0 1 3 2l-1 5h6a2 2 0 0 1 2 2.3l-1.4 7A2 2 0 0 1 17.6 21H7"],
     breaker: ["Disjoncteur", "bad", "sec", "M13 2L4 14h7l-1 8 9-12h-7z"],
     memory_trip: ["Mémoire dépassée", "bad", "sec", "M6 4h12v16H6zM9 8h6M9 12h6M9 16h6"],
+    admin_login: ["Connexion au site", "", "sec", "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z"],
+    admin_account: ["Compte unique", "warn", "sec", "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"],
+    ia_route: ["Route d'IA", "good", "ia", "M12 5v14M5 12h14"],
+    model_speed: ["Vitesse mesurée", "good", "ia", "M12 20a8 8 0 1 1 8-8M12 12l5-5"],
     admin_login_failed: ["Connexion admin refusée", "bad", "sec", "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z"],
     model_loaded: ["IA réveillée", "", "ia", "M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"],
     model_unloaded: ["IA en veille", "", "ia", "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"],
@@ -333,7 +409,7 @@
     server_start: ["Serveur démarré", "good", "oth", "M5 12l5 5L20 7"],
   };
   const NOTIFY = new Set(["account_created", "account_deleted", "report", "ban_chat", "auto_ban", "breaker", "memory_trip",
-    "admin_login_failed", "model_crash", "model_error"]);
+    "admin_login_failed", "admin_login", "admin_account", "model_crash", "model_error", "model_ready"]);
   const GROUPS = [["all", "Tout"], ["acc", "Comptes"], ["ann", "Annonces"], ["mod", "Modération"], ["sec", "Sécurité"],
     ["ia", "IA"], ["oth", "Autres"]];
   function evMeta(e) { return EV[e.type] || [e.type, "", "oth", "M12 8v4M12 16v.5M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"]; }
@@ -453,6 +529,12 @@
     if (s.gpu != null) add("GPU", `${Math.round(s.gpu)} %`);
     if (s.temp_cpu != null) add("Température", `${Math.round(s.temp_cpu)} °C` + (s.temp_gpu != null ? ` (GPU ${Math.round(s.temp_gpu)} °C)` : ""));
 
+    if (o.disque) {
+      const dc = card(p, "Stockage du Jetson", `${goDisk(o.disque.libre_mo)} libres sur ${goDisk(o.disque.total_mo)}`);
+      diskBar(dc, o.disque);
+      const b = btn("Modèles", "sm ghost", () => navTo("models"), dc.head); b.style.marginLeft = "auto";
+    }
+
     // IA
     const mc = card(p, "Les IA", "Elles s'éteignent seules quand personne ne les utilise.");
     renderModels(mc, o.models);
@@ -497,7 +579,7 @@
       const m = models[k];
       const row = h("div", "model", null, list);
       const sw = h("div", "swatch", null, row);
-      sw.style.background = `var(${MODEL_COLOR[k] || "--axis"})`;
+      sw.style.background = `var(${colorOf(k)})`;
       const main = h("div", "main", null, row);
       h("div", "title", `${m.name} · ${m.params}`, main);
       const [label, tone] = modelState(m);
@@ -538,7 +620,9 @@
       b.type = "button";
       b.setAttribute("aria-pressed", key === current ? "true" : "false");
       b.addEventListener("click", () => onPick(key));
+      if (key === current) c.now = b;
     });
+    if (c.now) c.scrollLeft = c.now.offsetLeft - c.offsetLeft - 40;        // la case choisie reste visible sur téléphone
     return c;
   }
   function renderStats() {
@@ -561,14 +645,18 @@
     const c6 = card(p, "Résultat des requêtes");
     api(`/stats?days=${S.statsDays}&months=12`).then(st => {
       if (gen !== S.renderGen) return;
-      const series = ["zephyr", "oxygene", "elisa"].map(k => ({ name: MODEL_NAME[k], color: MODEL_COLOR[k], values: st.per_day[k] || [] }));
+      const byRole = (src, keys) => Object.keys(ROLES).filter(r => Object.keys(src).some(k => roleOf(k) === r)).map(r => ({
+        name: ROLES[r][0], color: ROLES[r][1],
+        values: keys.map((_, i) => Object.keys(src).reduce((a, k) => a + (roleOf(k) === r ? (src[k][i] || 0) : 0), 0)),
+      }));
+      const series = byRole(st.per_day, st.days);
       const dayShort = d => { const [, m, dd] = d.split("-"); return `${+dd}/${+m}`; };
       const dayLong = d => { const [y, m, dd] = d.split("-"); return `${+dd} ${MONTHS_LONG[+m - 1]} ${y}`; };
       NexoCharts.columns(b1, { labels: st.days, series, fmtLabel: dayShort, fmtLong: dayLong, xTitle: "Jour", title: "Requêtes par jour" });
       const monthShort = mk => { const [, m] = mk.split("-"); return MONTHS[+m - 1]; };
       const monthLong = mk => { const [y, m] = mk.split("-"); return `${MONTHS_LONG[+m - 1]} ${y}`; };
       NexoCharts.columns(b2, { labels: st.months, xTitle: "Mois", title: "Requêtes par mois", fmtLabel: monthShort, fmtLong: monthLong,
-        series: ["zephyr", "oxygene", "elisa"].map(k => ({ name: MODEL_NAME[k], color: MODEL_COLOR[k], values: st.per_month[k] || [] })) });
+        series: byRole(st.per_month, st.months) });
       NexoCharts.columns(b3, { labels: st.hours.map((_, i) => i), xTitle: "Heure", title: "Heures d'activité", height: 170,
         fmtLabel: v => v + " h", fmtLong: v => `${v} h – ${v + 1} h`,
         series: [{ name: "Requêtes", color: "--s1", values: st.hours }] });
@@ -584,7 +672,7 @@
       if (!st.by_effort.length) { const r = h("tr", null, null, tb); const td = h("td", null, "Aucune donnée", r); td.colSpan = 4; }
       st.by_effort.forEach(r => {
         const row = h("tr", null, null, tb);
-        h("td", null, MODEL_NAME[r.model] || r.model, row);
+        h("td", null, nameOf(r.model), row);
         h("td", null, EFFORT[r.effort] || r.effort, row);
         h("td", null, nf.format(r.n), row);
         h("td", null, r.ms ? (r.ms / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " s" : "—", row);
@@ -679,6 +767,338 @@
       S.events = S.events.concat(j.events).slice(0, 1000);
       renderLiveList();
     } catch (e) { toast(e.message); }
+  }
+
+  // ------------------------------------------------------------------ MODÈLES (Hugging Face)
+  const paramsText = m => m >= 1000 ? (m / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Md" : nf.format(Math.round(m)) + " M";
+  function speedText(v, unit) {
+    if (!v) return "";
+    if (unit === "tokens/s") return `${v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} tokens/s`;
+    return v < 90 ? `${v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s` : `${(v / 60).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} min`;
+  }
+  function diskBar(parent, d) {
+    const other = Math.max(0, d.utilise_mo - d.modeles_mo);
+    const meter = h("div", "meter", null, parent);
+    const tr = h("div", "meter-track split", null, meter);
+    tr.setAttribute("role", "img");
+    tr.setAttribute("aria-label", `Modèles ${goDisk(d.modeles_mo)}, autres fichiers ${goDisk(other)}, libre ${goDisk(d.libre_mo)}`);
+    [["seg-models", d.modeles_mo], ["seg-other", other]].forEach(([c, v]) => {
+      if (v > 0) h("div", c, null, tr).style.width = Math.max(1, (v / d.total_mo) * 100).toFixed(1) + "%";
+    });
+    const lg = h("div", "legend disk", null, meter);
+    [["seg-models", "Modèles d'IA", d.modeles_mo], ["seg-other", "Autres fichiers", other], ["seg-free", "Libre", d.libre_mo]].forEach(([c, n, v]) => {
+      const x = h("span", null, null, lg);
+      h("i", c, null, x);
+      x.appendChild(document.createTextNode(`${n} ${goDisk(v)}`));
+    });
+  }
+  function renderModelsPage(soft) {
+    if (soft && S.ias && $("ias-box")) return loadIas();
+    const p = page();
+    seg(p, [["mine", "Mes IA"], ["cat", "Ajouter"], ["ex", "Exemples"], ["power", "Puissance"]], S.sub.models, k => { S.sub.models = k; render(); });
+    ({ mine: modelsMine, cat: modelsCatalogue, ex: modelsExamples, power: modelsPower })[S.sub.models](p);
+  }
+  async function loadIas() {
+    const gen = S.renderGen;
+    try { S.ias = await api("/ia"); } catch (e) { const b = $("ias-box"); if (b && !S.ias) { b.textContent = ""; failed(b, e); } return; }
+    updateBadges();
+    if (gen === S.renderGen && S.page === "models" && S.sub.models === "mine") drawIas();
+  }
+  async function loadCatalogue(force) {
+    if (!S.catalogue || force) S.catalogue = await api("/ia/catalogue");
+    return S.catalogue;
+  }
+  const busyIa = i => i.installation && !["ready", "error", "absent"].includes(i.installation.state);
+  function modelsMine(p) {
+    const c = card(p, "Stockage du Jetson");
+    h("div", null, null, c).id = "disk-box";
+    h("div", null, null, p).id = "ias-box";
+    $("ias-box").className = "page";
+    if (S.ias) drawIas(); else empty($("ias-box"), "Chargement…");
+    loadIas();
+  }
+  function iaStatus(i) {
+    const d = i.installation || {};
+    if (!i.active) return ["Désactivée", "off"];
+    if (d.state === "error") return ["Erreur", "bad"];
+    if (d.state === "absent" || !d.state) return ["En attente", "off"];
+    if (d.state !== "ready") return [`${Math.round(d.pct || 0)} %`, "warn"];
+    if (i.mesure_en_cours) return ["Mesure…", "warn"];
+    if (i.occupe) return ["Au travail", ""];
+    return i.charge ? ["Réveillée", ""] : ["Prête", "off"];
+  }
+  function drawIas() {
+    const j = S.ias, box = $("ias-box"), disk = $("disk-box");
+    if (!box || !disk) return;
+    disk.textContent = "";
+    diskBar(disk, j.disque);
+    const y = window.scrollY;
+    box.textContent = "";
+    Object.keys(ROLES).forEach(role => {
+      const list = j.ias.filter(i => i.role === role);
+      const c = card(box, ROLES[role][0], ROLES[role][2]);
+      const add = btn("+ Ajouter", "sm ghost", () => { S.sub.models = "cat"; S.catRole = role; render(); window.scrollTo(0, 0); }, c.head);
+      add.setAttribute("aria-label", "Ajouter un modèle à " + ROLES[role][0]);
+      const l = h("div", "list", null, c);
+      if (!list.length) empty(l, "Aucun modèle installé pour l'instant.");
+      list.forEach(i => {
+        const row = h("div", "model click", null, l);
+        row.tabIndex = 0;
+        row.setAttribute("role", "button");
+        h("div", "swatch", null, row).style.background = `var(${colorOf(i.adresse)})`;
+        const m = h("div", "main", null, row);
+        const t = h("div", "title wrap", i.nom, m);
+        if (i.principal && list.length > 1) h("span", "tag", "principale", t);
+        h("div", "desc", `${i.modele} · ${i.params}`, m);
+        const d = i.installation || {};
+        if (busyIa(i)) {
+          h("div", null, null, h("div", "progress", null, m)).style.width = (d.pct || 0) + "%";
+          h("div", "desc", d.detail || "Installation…", m);
+        } else if (d.state === "error") h("div", "desc tone-bad", d.detail || "L'installation a échoué.", m);
+        else if (i.mesure) h("div", "desc", `${speedText(i.mesure, i.mesure_unite)} mesurés`, m);
+        const [label, tone] = iaStatus(i);
+        const st = h("span", "state", null, row);
+        h("span", "dot in " + tone, null, st);
+        st.appendChild(document.createTextNode(label));
+        const open = () => openIa(i);
+        row.addEventListener("click", open);
+        row.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
+      });
+    });
+    window.scrollTo(0, y);
+  }
+  function openIa(i) {
+    openSheet(sh => {
+      h("h3", null, i.nom, sh);
+      h("p", "muted small", i.description, sh);
+      const kv = h("dl", "kv", null, sh);
+      const add = (k, v) => { if (v) { h("dt", null, k, kv); h("dd", null, v, kv); } };
+      add("Modèle", `${i.modele} (${i.params}, Q8)`);
+      add("Route", i.route);
+      add("Place prise", goDisk(i.disque_mo));
+      add("Mémoire prévue", nf.format(i.ram_mo) + " Mo");
+      add("Vitesse calculée", speedText(i.theorie, i.theorie_unite));
+      add("Vitesse mesurée", i.mesure ? `${speedText(i.mesure, i.mesure_unite)}${i.mesure_note ? " · " + i.mesure_note : ""} · ${ago(i.mesure_at)}` : i.mesure_note || "pas encore");
+      if (i.installation && i.installation.state === "error") add("Erreur", i.installation.detail);
+      const ready = i.installation && i.installation.state === "ready";
+      const same = S.ias.ias.filter(x => x.role === i.role);
+      const act = h("div", "actions", null, sh);
+      const run = async (label, f) => { try { await f(); toast(label); closeSheet(); loadIas(); loadOverview(); } catch (e) { toast(e.message); } };
+      if (ready && !i.principal) btn("Mettre en principale", "primary", () => run(`${i.nom} est la principale`, () => api(`/ia/${i.adresse}/principal`, "POST")), act);
+      if (i.installation && i.installation.state === "error") btn("Réessayer", "primary", () => run("Nouvel essai lancé", () => api(`/ia/${i.adresse}/reessayer`, "POST")), act);
+      if (ready) btn("Mesurer la vitesse", "", () => run("Mesure lancée", () => api(`/ia/${i.adresse}/mesurer`, "POST")), act);
+      btn("Supprimer", "ghost", () => {
+        const others = same.filter(x => x !== i);
+        const warn = i.principal && others.length ? `\n${others[0].nom} deviendra la principale.` : "";
+        if (!confirm(`Supprimer ${i.nom} du Jetson ? ${goDisk(i.disque_mo)} seront libérés et sa route sera fermée.${warn}`)) return;
+        run(`${i.nom} supprimée`, async () => { await api(`/ia/${i.adresse}`, "DELETE"); S.catalogue = null; });
+      }, act).classList.add("tone-bad");
+      if (ready && same.length > 1) h("p", "muted small", i.principal ? "La principale répond quand quelqu'un choisit simplement « " + ROLES[i.role][0] + " »." : "Pour revenir en arrière, remets l'autre en principale : un seul appui.", sh);
+    });
+  }
+
+  function modelsCatalogue(p) {
+    chips(p, Object.keys(ROLES).map(r => [r, `${ROLES[r][0]} · ${ROLES[r][2]}`]), S.catRole, r => { S.catRole = r; render(); });
+    const tb = h("div", "toolbar", null, p);
+    const q = h("input", "input", null, tb);
+    q.type = "search"; q.placeholder = "Rechercher un modèle"; q.value = S.catQuery; q.setAttribute("aria-label", "Rechercher un modèle");
+    const box = h("div", "page", null, p);
+    empty(box, "Chargement…");
+    const gen = S.renderGen;
+    Promise.all([loadCatalogue(true), S.ias ? null : api("/ia").then(j => { S.ias = j; })]).then(() => { if (gen === S.renderGen) draw(); })
+      .catch(e => { if (gen === S.renderGen) { box.textContent = ""; failed(box, e); } });
+    q.addEventListener("input", () => { S.catQuery = q.value; if (S.catalogue) draw(); });
+    function draw() {
+      box.textContent = "";
+      const flat = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      const words = flat(S.catQuery).split(/\s+/).filter(Boolean);
+      const list = S.catalogue.modeles.filter(m => m.role === S.catRole
+        && words.every(w => flat([m.nom, m.description, m.licence, (m.forces || []).join(" ")].join(" ")).includes(w)))
+        .sort((a, b) => a.params_m - b.params_m);
+      if (!list.length) return empty(box, "Aucun modèle ne correspond.");
+      list.forEach(m => catalogueCard(m, box));
+    }
+  }
+  function catalogueCard(m, box) {
+    const c = h("section", "card cat", null, box);
+    const top = h("div", "cat-top", null, c);
+    const t = h("div", "main", null, top);
+    const name = h("h3", null, m.nom, t);
+    if (m.conseille) h("span", "tag good", "conseillé", name);
+    if (m.installe) h("span", "tag", nameOf(m.installe), name);
+    h("p", "muted small", m.description, t);
+    const f = h("dl", "facts", null, c);
+    const add = (k, v) => { if (!v) return; const d = h("div", null, null, f); h("dt", null, k, d); h("dd", null, v, d); };
+    add("Taille", paramsText(m.params_m));
+    add("Stockage", goDisk(m.disque_mo));
+    add("Mémoire", goDisk(m.ram_mo));
+    add(m.vitesse ? "Vitesse" : "Durée", m.vitesse ? speedText(m.vitesse, "tokens/s") : speedText(m.duree_s, "secondes"));
+    if (m.francais != null && m.role !== "elisa") add("Français", ["faible", "correct", "bon", "très bon"][m.francais] || "");
+    if ((m.forces || []).length) { const g = h("div", "tags", null, c); m.forces.forEach(x => h("span", "tag soft", x, g)); }
+    if (m.limites) h("p", "muted small", "Limite : " + m.limites, c);
+    const shows = EXEMPLES.filter(x => x.modele === m.id && x.fichier);
+    if (shows.length) { const g = h("div", "ex-strip", null, c); shows.forEach(x => exampleTile(x, g)); }
+    const act = h("div", "cat-act", null, c);
+    const legal = h("span", "muted small", [m.licence, m.date].filter(Boolean).join(" · "), act);
+    if (m.repo && /^[\w.-]+\/[\w.-]+$/.test(m.repo)) {
+      const a = h("a", "link small", "Hugging Face", legal.appendChild(document.createTextNode(" ")) && legal);
+      a.href = "https://huggingface.co/" + m.repo; a.target = "_blank"; a.rel = "noopener noreferrer";
+    }
+    if (m.installe) return;
+    const b = btn(m.moteur_ok ? "Installer" : "Moteur absent", "sm" + (m.moteur_ok ? " primary" : ""), () => installForm(m), act);
+    if (!m.moteur_ok) b.addEventListener("click", ev => { ev.stopImmediatePropagation(); }, true);
+    if (!m.moteur_ok) { b.disabled = true; h("p", "muted small", `Il faut le moteur ${m.moteur}. Sur le Jetson : sudo python3 server.py install`, c); }
+  }
+  function installForm(m) {
+    const mine = S.ias.ias.filter(i => i.role === m.role), d = S.ias.disque;
+    const role = ROLES[m.role][0];
+    const left = d.libre_mo - m.disque_mo;
+    openSheet(sh => {
+      h("h3", null, `Installer ${m.nom}`, sh);
+      h("p", "muted small", "La route se crée toute seule, le Jetson télécharge le modèle en Q8, le vérifie, puis mesure sa vraie vitesse.", sh);
+      const kv = h("dl", "kv", null, sh);
+      const add = (k, v) => { h("dt", null, k, kv); h("dd", null, v, kv); };
+      add("Téléchargement", goDisk(m.disque_mo));
+      add("Libre après", left > 0 ? goDisk(left) : "pas assez de place");
+      let keepOld = null;
+      if (mine.length) {
+        const f = h("div", "field", null, sh);
+        const lb = h("label", null, `Et ${mine.length > 1 ? "les autres " + role : mine[0].nom} ?`, f);
+        keepOld = h("select", "input", null, f);
+        keepOld.id = "f-remplace"; lb.htmlFor = keepOld.id;
+        h("option", null, mine.length > 1 ? "Tout garder" : `Garder ${mine[0].nom} à côté`, keepOld).value = "";
+        mine.forEach(i => { h("option", null, `Remplacer ${i.nom}`, keepOld).value = i.adresse; });
+      }
+      let main = null;
+      if (mine.length) {
+        const l = h("label", "check", null, sh);
+        main = h("input", null, null, l); main.type = "checkbox";
+        l.appendChild(document.createTextNode(`En faire la ${role} principale dès qu'elle est prête`));
+        keepOld.addEventListener("change", () => { if (keepOld.value) main.checked = true; });
+      }
+      const act = h("div", "actions", null, sh);
+      const go1 = btn("Installer", "primary", async () => {
+        go1.disabled = true;
+        try {
+          const j = await api("/ia", "POST", { modele: m.id, principal: !!(main && main.checked), remplace: (keepOld && keepOld.value) || null });
+          closeSheet();
+          toast(`${j.nom} : installation lancée`);
+          S.catalogue = null; S.sub.models = "mine";
+          render(); window.scrollTo(0, 0);
+        } catch (e) { toast(e.message); go1.disabled = false; }
+      }, act);
+      btn("Annuler", "ghost", closeSheet, act);
+    });
+  }
+
+  // Vrais résultats obtenus avec les modèles du catalogue (exemples/exemples.js). Tout est affiché comme du texte ou une image :
+  // le code écrit par une IA n'est jamais lancé ici.
+  const EXEMPLES = (window.NEXO_EXEMPLES || {}).liste || [];
+  function exampleTile(x, parent, caption) {
+    const b = h("button", "ex-tile", null, parent);
+    b.type = "button";
+    const i = h("img", null, null, b);
+    i.src = "exemples/" + x.fichier; i.loading = "lazy"; i.decoding = "async"; i.alt = `${x.nom} : ${x.titre}`;
+    if (caption) { h("b", null, x.nom, b); h("span", null, caption, b); }
+    b.addEventListener("click", () => exampleSheet(x));
+    return b;
+  }
+  function exampleSheet(x) {
+    const m = S.catalogue && S.catalogue.modeles.find(y => y.id === x.modele);
+    openSheet(sh => {
+      h("h3", null, `${x.nom} · ${x.titre}`, sh);
+      const i = h("img", "ex-big", null, sh);
+      i.src = "exemples/" + x.fichier; i.alt = `${x.nom} : ${x.titre}`;
+      h("p", "small", "Demande : " + x.demande, sh);
+      if (x.reponse) h("p", "bubble user", x.reponse, sh);
+      if (x.note) h("p", "muted small", x.note, sh);
+      if (x.code) { const d = h("details", null, null, sh); h("summary", "small", "Voir le code écrit par l'IA", d); h("pre", "prompt", x.code, d); }
+      const act = h("div", "actions", null, sh);
+      if (m && !m.installe && m.moteur_ok) btn("Installer ce modèle", "primary", () => installForm(m), act);
+      btn("Fermer", "ghost", closeSheet, act);
+    });
+  }
+  function modelsExamples(p) {
+    const box = h("div", "page", null, p);
+    empty(box, "Chargement…");
+    const gen = S.renderGen;
+    Promise.all([loadCatalogue(), S.ias ? null : api("/ia").then(j => { S.ias = j; })]).then(([cat]) => {
+      if (gen !== S.renderGen) return;
+      box.textContent = "";
+      const of = id => cat.modeles.find(m => m.id === id);
+      const how = x => { const m = of(x.modele); return !m ? "" : [paramsText(m.params_m), m.vitesse ? speedText(m.vitesse, "tokens/s") : speedText(m.duree_s, "secondes")].join(" · "); };
+      h("p", "muted small", (window.NEXO_EXEMPLES || {}).note || "Pas encore d'exemple.", box);
+      ((window.NEXO_EXEMPLES || {}).groupes || []).forEach(g => {
+        const list = EXEMPLES.filter(x => x.groupe === g.id);
+        if (!list.length && !g.vide) return;
+        const c = card(box, g.titre, g.sous);
+        if (!list.length) return void h("p", "muted small", g.vide, c);
+        if (list.some(x => x.fichier)) {
+          const grid = h("div", "ex-grid", null, c);
+          list.forEach(x => exampleTile(x, grid, how(x)));
+        } else list.forEach(x => {
+          const r = h("div", "ex-text", null, c);
+          const t = h("div", "title", x.nom, r);
+          h("span", "muted small", " " + how(x), t);
+          h("p", "bubble user", x.reponse, r);
+          if (x.note) h("p", "muted small", x.note, r);
+        });
+      });
+    }).catch(e => { if (gen === S.renderGen) { box.textContent = ""; failed(box, e); } });
+  }
+
+  function modelsPower(p) {
+    const box = h("div", "page", null, p);
+    empty(box, "Chargement…");
+    const gen = S.renderGen;
+    Promise.all([loadCatalogue(), api("/ia")]).then(([cat, ias]) => {
+      if (gen !== S.renderGen) return;
+      S.ias = ias;
+      box.textContent = "";
+      const J = cat.jetson;
+      const c = card(box, "Puissance théorique en Q8", `${J.nom} : moyenne calculée sur le catalogue`);
+      const t = h("table", "dtable", null, h("div", "table-wrap", null, c));
+      const hr = h("tr", null, null, h("thead", null, null, t));
+      ["IA", "Modèles", "Taille moy.", "Moyenne"].forEach(x => h("th", null, x, hr));
+      const tb = h("tbody", null, null, t);
+      Object.keys(ROLES).forEach(r => {
+        const m = cat.moyennes[r]; if (!m) return;
+        const row = h("tr", null, null, tb);
+        h("td", null, ROLES[r][0], row);
+        h("td", null, nf.format(m.modeles), row);
+        h("td", null, paramsText(m.params_moyens_m), row);
+        h("td", null, speedText(m.moyenne, m.unite === "tokens/s" ? "tokens/s" : "secondes"), row);
+      });
+      h("p", "muted small", "Plus le modèle est petit, plus il est rapide. Durées pour une image, une vidéo ou un modèle 3D.", c);
+      const c2 = card(box, "Ce que peut porter le Jetson");
+      const kv = h("dl", "kv", null, c2);
+      const add = (k, v) => { h("dt", null, k, kv); h("dd", null, v, kv); };
+      add("Plus gros modèle en Q8", `≈ ${paramsText(J.limite_params_q8_m)} de paramètres`);
+      add("Mémoire pour les IA", go(J.budget_ia_mo));
+      add("Débit mémoire", `${J.bande_passante_go_s} Go/s`);
+      add("Calcul", `${J.tops_int8} TOPS (INT8)`);
+      add("Un paramètre en Q8", `${String(J.octets_par_param_q8).replace(".", ",")} octet`);
+      const c3 = card(box, "Calculé et mesuré", "Vraie vitesse sur ton Jetson, mesurée après chaque installation");
+      const done = ias.ias.filter(i => i.mesure);
+      if (!done.length) empty(c3, "Aucune mesure pour l'instant.");
+      else {
+        const t3 = h("table", "dtable", null, h("div", "table-wrap", null, c3));
+        const h3 = h("tr", null, null, h("thead", null, null, t3));
+        ["IA", "Calculée", "Mesurée"].forEach(x => h("th", null, x, h3));
+        const b3 = h("tbody", null, null, t3);
+        done.forEach(i => { const r = h("tr", null, null, b3); h("td", null, i.nom, r); h("td", null, speedText(i.theorie, i.theorie_unite) || "—", r); h("td", null, speedText(i.mesure, i.mesure_unite), r); });
+      }
+      const c4 = card(box, "Moteurs installés", "Les programmes qui font tourner les modèles");
+      const l = h("div", "list", null, c4);
+      Object.keys(ias.moteurs).forEach(k => {
+        const r = h("div", "row", null, l);
+        h("div", "title main", k, r);
+        const st = h("span", "state", null, r);
+        h("span", "dot in " + (ias.moteurs[k] ? "" : "bad"), null, st);
+        st.appendChild(document.createTextNode(ias.moteurs[k] ? "Installé" : "Absent"));
+      });
+      if (Object.values(ias.moteurs).some(v => !v)) h("p", "muted small", "Pour ajouter un moteur absent, sur le Jetson : sudo python3 server.py install", c4);
+    }).catch(e => { if (gen === S.renderGen) { box.textContent = ""; failed(box, e); } });
   }
 
   // ------------------------------------------------------------------ COMPTES
@@ -777,7 +1197,7 @@
       add("Mot de passe", a.has_password ? "Oui (chiffré, illisible même pour toi)" : "Non");
       if (a.user_info) add("Infos perso", a.user_info);
       if (a.devices_on_network > 1) add("Même réseau", `${a.devices_on_network} appareils`);
-      if (a.requests && a.requests.length) add("Utilisation", a.requests.map(r => `${MODEL_NAME[r.model] || r.model} ${r.n}`).join(" · "));
+      if (a.requests && a.requests.length) add("Utilisation", a.requests.map(r => `${nameOf(r.model)} ${r.n}`).join(" · "));
       const activeBan = (a.bans || []).find(b => !b.lifted_at && b.ends_at > Date.now());
       if (activeBan) add("Banni", `jusqu'au ${activeBan.ends_at - Date.now() > 50 * 365 * 864e5 ? "… définitivement" : dateLong(activeBan.ends_at)} · ${activeBan.message || ""}`);
 
@@ -1011,25 +1431,26 @@
       Object.keys(j.models).forEach(k => {
         const m = j.models[k];
         if (!m.enabled) return;
-        if (m.loaded) btn(`Éteindre ${MODEL_NAME[k]}`, "sm", async () => {
-          try { await api(`/models/${k}/unload`, "POST"); toast(`${MODEL_NAME[k]} éteinte`); render(); } catch (e) { toast(e.message); }
+        if (!m.download || m.download.state !== "ready" || ["fred", "haywen"].includes(m.role)) return;
+        if (m.loaded) btn(`Éteindre ${m.name}`, "sm", async () => {
+          try { await api(`/models/${k}/unload`, "POST"); toast(`${m.name} éteinte`); render(); } catch (e) { toast(e.message); }
         }, act);
-        else btn(`Réveiller ${MODEL_NAME[k]}`, "sm", async ev => {
+        else btn(`Réveiller ${m.name}`, "sm", async ev => {
           ev.target.disabled = true; ev.target.textContent = "Réveil…";
-          try { await api(`/models/${k}/load`, "POST"); toast(`${MODEL_NAME[k]} réveillée`); render(); }
+          try { await api(`/models/${k}/load`, "POST"); toast(`${m.name} réveillée`); render(); }
           catch (e) { toast(e.message); ev.target.disabled = false; }
         }, act);
       });
     }).catch(e => failed(box, e));
-    const c2 = card(p, "Prompts système", "La date, l'heure et les règles de sécurité sont ajoutées automatiquement.");
+    const c2 = card(p, "Prompts système", "Un prompt par rôle : il sert à toutes ses versions. La date, l'heure et la sécurité sont ajoutées automatiquement.");
     const pbox = h("div", null, null, c2);
     api("/prompts").then(j => {
       if (gen !== S.renderGen) return;
       Object.keys(j.prompts).forEach(k => {
         const pr = j.prompts[k];
-        h("div", "section-title", (MODEL_NAME[k] || k) + (pr.custom ? " · modifié" : ""), pbox);
+        h("div", "section-title", (ROLES[k] || [k])[0] + (pr.custom ? " · modifié" : ""), pbox);
         const t = h("textarea", "input", null, pbox);
-        t.value = pr.text; t.style.minHeight = "150px"; t.setAttribute("aria-label", "Prompt de " + (MODEL_NAME[k] || k));
+        t.value = pr.text; t.style.minHeight = "150px"; t.setAttribute("aria-label", "Prompt de " + (ROLES[k] || [k])[0]);
         const a = h("div", "actions", null, pbox);
         a.style.marginTop = "8px";
         btn("Enregistrer", "sm primary", async () => {
@@ -1068,30 +1489,69 @@
       const L = j.limits;
       const add = (k, v, box) => { h("dt", null, k, box || kv); h("dd", null, v, box || kv); };
       add("Par appareil", `${L.per_client.requests} messages / ${L.per_client.window_s} s`);
-      add("Par adresse IP", `${L.per_ip.requests} messages / ${L.per_ip.window_s} s`);
-      add("Par réseau", `${L.per_subnet.requests} messages / ${L.per_subnet.window_s} s`);
-      add("Disjoncteur", `plus de ${L.breaker.requests} messages / ${L.breaker.window_s} s → pause ${L.breaker_cooldown_s} s`);
+      add("Par connexion Internet", `${L.per_ip.requests} messages / ${L.per_ip.window_s} s`);
+      add("Tout le serveur", `${L.per_subnet.requests} messages / ${L.per_subnet.window_s} s`);
+      add("Serveur plein", `plus de ${L.breaker.requests} messages / ${L.breaker.window_s} s → ${L.breaker_cooldown_s ? `pause ${L.breaker_cooldown_s} s` : "chacun patiente"}`);
       add("Ban automatique", `${L.auto_ban.strikes} blocages en ${L.auto_ban.window_s / 60} min → ${L.auto_ban.ban_s / 60} min`);
       add("Mémoire des IA", `${go(L.memory_budget_mb)} → coupure ${L.memory_cooldown_s} s`);
       add("Charge actuelle", `${j.breaker.load} / ${L.breaker.requests} messages dans la dernière minute`);
       const B = { heavy: "Messages trop rapides", light: "Lectures trop rapides", action: "Actions trop rapides", flood: "Inondation (flood)",
-        resume: "Reprises trop rapides", admin: "Jetons admin refusés", body: "Requêtes trop grosses" };
+        resume: "Reprises trop rapides", admin: "Codes ou sessions refusés", body: "Requêtes trop grosses",
+        origin: "Autres sites refusés", network: "Connexion trop active", server: "Serveur trop demandé" };
       const keys = Object.keys(j.blocks);
       if (!keys.length) add("Aucun", "Personne n'a été bloqué", kv2);
       keys.forEach(k => add(B[k] || k, nf.format(j.blocks[k]), kv2));
       if (!j.recent.length) empty(l3, "Aucun incident. 👍");
       j.recent.forEach(e => evRow(e, l3));
     }).catch(e => failed(kv, e));
-    const c4 = card(p, "Cet appareil");
+    const c4 = card(p, "Ton compte unique", "3 passages, un code chacun. Personne d'autre ne peut créer de compte.");
+    const devs = h("div", "list", null, c4);
+    api("/auth/appareils").then(j => {
+      if (gen !== S.renderGen) return;
+      j.appareils.forEach(d => {
+        const r = h("div", "row", null, devs), m = h("div", "main", null, r);
+        h("div", "title", d.nom || "Appareil", m);
+        h("div", "desc", `${d.actuel ? "Cet appareil" : "Vu " + ago(d.vu_at)} · connu jusqu'au ${dateLong(d.expire_at).replace(/ à .*/, "")}`, m);
+        if (!d.actuel) btn("Oublier", "sm ghost", async () => {
+          try { await api(`/auth/appareils/${encodeURIComponent(d.id)}`, "DELETE"); r.remove(); toast("Appareil oublié"); } catch (e) { toast(e.message); }
+        }, r).classList.add("tone-bad");
+      });
+    }).catch(e => failed(devs, e));
     const a = h("div", "actions", null, c4);
-    if (stored()) btn("Verrouiller maintenant", "", () => lock(""), a);
-    btn("Se déconnecter et oublier le jeton", "danger", () => {
-      if (!confirm("Effacer le jeton de ce téléphone ?")) return;
-      localStorage.removeItem(STORE);
+    btn("Changer mes 3 codes", "", changeCodes, a);
+    btn("Verrouiller", "", () => lock(""), a);
+    btn("Se déconnecter et oublier cet appareil", "ghost", async () => {
+      if (!confirm("Il faudra repasser les 3 codes sur cet appareil. Continuer ?")) return;
+      try { await api("/auth/quitter", "POST", { oublier: true }); } catch (e) { /* on l'oublie ici de toute façon */ }
+      keep({ appareil: "" });
       lock("");
-      showLogin("full");
-    }, a);
+    }, a).classList.add("tone-bad");
     h("p", "muted small", `Serveur : ${S.url}`, c4);
+  }
+
+  function changeCodes() {
+    openSheet(sh => {
+      h("h3", null, "Changer mes 3 codes", sh);
+      h("p", "muted small", "Les autres appareils devront repasser les 3 codes.", sh);
+      const mk = (label, type) => {
+        const f = h("div", "field", null, sh), lb = h("label", null, label, f), i = h("input", "input", null, f);
+        i.type = type; i.autocomplete = "off"; i.maxLength = 64; i.spellcheck = false;
+        i.id = "cc-" + label.replace(/\W/g, ""); lb.htmlFor = i.id;
+        return i;
+      };
+      const olds = [1, 2, 3].map(n => mk(`Code ${n} actuel`, "password")), news = [1, 2, 3].map(n => mk(`Nouveau code ${n}`, "text"));
+      const err = h("div", "error-text", "", sh);
+      const act = h("div", "actions", null, sh);
+      const ok = btn("Changer", "primary", async () => {
+        ok.disabled = true; err.textContent = "";
+        try {
+          await api("/auth/changer", "POST", { actuels: olds.map(i => i.value.trim()), nouveaux: news.map(i => i.value.trim()) }, true);
+          closeSheet(); toast("Tes codes sont changés"); render();
+        } catch (e) { err.textContent = e.message; }
+        ok.disabled = false;
+      }, act);
+      btn("Annuler", "ghost", closeSheet, act);
+    });
   }
 
   // ------------------------------------------------------------------ redimensionnement
@@ -1104,9 +1564,9 @@
   });
 
   // ------------------------------------------------------------------ démarrage
-  if (!window.crypto || !crypto.subtle) {
-    document.body.textContent = "Ce navigateur ne permet pas de protéger le jeton (HTTPS obligatoire).";
-    return;
-  }
-  showLogin(stored() ? "unlock" : "full");
+  try {                                                   // page rechargée : la session continue si elle est récente
+    const x = JSON.parse(sessionStorage.getItem(SESSION) || "null");
+    if (x && Date.now() - x.vu < ABSENCE && stored().url) { S.url = stored().url; S.token = x.t; $("f-url").value = S.url; startApp(); return; }
+  } catch (e) { /* session illisible : on repasse par le code */ }
+  start();
 })();

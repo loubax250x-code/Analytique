@@ -17,30 +17,22 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- ===================== connexion ===================== -->
+  <!-- ===================== connexion : 3 passages, un code chacun ===================== -->
   <section class="login" id="login" hidden>
     <form class="login-card" id="login-form" autocomplete="off" novalidate>
       <div class="logo"><span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M4 19V5l16 14V5"/></svg></span>Analytique NEXO</div>
-      <h1 id="login-title">Connexion au serveur</h1>
-      <p class="muted small" id="login-sub">Le jeton administrateur se trouve sur le Jetson dans <b>data/ADMIN_TOKEN.txt</b>.</p>
-      <div id="login-full">
-        <div class="field">
-          <label for="f-url">Adresse du serveur</label>
-          <input class="input" id="f-url" type="url" inputmode="url" value="https://api.nexoagi.fr" spellcheck="false" required>
-        </div>
-        <div class="field">
-          <label for="f-token">Jeton administrateur</label>
-          <input class="input" id="f-token" type="password" placeholder="nxa_…" spellcheck="false" autocapitalize="off" required>
-        </div>
-        <label class="check"><input type="checkbox" id="f-remember" checked> Se souvenir sur ce téléphone</label>
-      </div>
-      <div class="field" id="pin-field">
-        <label for="f-pin" id="pin-label">Code de verrouillage (6 caractères ou plus)</label>
-        <input class="input" id="f-pin" type="password" inputmode="text" autocomplete="off" spellcheck="false" minlength="6">
-      </div>
+      <ol class="passages" id="passages" aria-label="Passages" hidden><li></li><li></li><li></li></ol>
+      <h1 id="login-title">Connexion au serveur…</h1>
+      <p class="muted small" id="login-sub"></p>
+      <div id="login-fields"></div>
       <div class="error-text" id="login-error" role="alert"></div>
-      <button class="btn primary full" type="submit" id="login-btn">Se connecter</button>
-      <button class="btn ghost full" type="button" id="login-forget" hidden>Utiliser un autre jeton</button>
+      <button class="btn primary full" type="submit" id="login-btn" hidden>Continuer</button>
+      <button class="btn ghost full" type="button" id="login-other" hidden></button>
+      <details class="login-url" id="login-url">
+        <summary>Adresse du serveur</summary>
+        <input class="input" id="f-url" type="url" inputmode="url" value="https://api.nexoagi.fr" spellcheck="false" aria-label="Adresse du serveur">
+        <button class="btn sm" type="button" id="f-url-ok">Utiliser cette adresse</button>
+      </details>
     </form>
   </section>
 
@@ -61,6 +53,8 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Stats</button>
       <button type="button" data-page="live">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>Direct<span class="badge" id="badge-live" hidden>0</span></button>
+      <button type="button" data-page="models">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>Modèles<span class="badge" id="badge-models" hidden>0</span></button>
       <button type="button" data-page="accounts">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"/></svg>Comptes</button>
       <button type="button" data-page="manage">
@@ -69,6 +63,7 @@
   </div>
   <div id="sheet-root"></div>
   <div class="toast" id="toast" hidden role="status"></div>
+  <script src="exemples/exemples.js"></script>
   <script src="charts.js"></script>
   <script src="app.js"></script>
 </body>
