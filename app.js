@@ -620,7 +620,9 @@
       b.type = "button";
       b.setAttribute("aria-pressed", key === current ? "true" : "false");
       b.addEventListener("click", () => onPick(key));
+      if (key === current) c.now = b;
     });
+    if (c.now) c.scrollLeft = c.now.offsetLeft - c.offsetLeft - 40;        // la case choisie reste visible sur téléphone
     return c;
   }
   function renderStats() {
@@ -793,8 +795,8 @@
   function renderModelsPage(soft) {
     if (soft && S.ias && $("ias-box")) return loadIas();
     const p = page();
-    seg(p, [["mine", "Mes IA"], ["cat", "Ajouter un modèle"], ["power", "Puissance"]], S.sub.models, k => { S.sub.models = k; render(); });
-    ({ mine: modelsMine, cat: modelsCatalogue, power: modelsPower })[S.sub.models](p);
+    seg(p, [["mine", "Mes IA"], ["cat", "Ajouter"], ["ex", "Exemples"], ["power", "Puissance"]], S.sub.models, k => { S.sub.models = k; render(); });
+    ({ mine: modelsMine, cat: modelsCatalogue, ex: modelsExamples, power: modelsPower })[S.sub.models](p);
   }
   async function loadIas() {
     const gen = S.renderGen;
@@ -934,6 +936,8 @@
     if (m.francais != null && m.role !== "elisa") add("Français", ["faible", "correct", "bon", "très bon"][m.francais] || "");
     if ((m.forces || []).length) { const g = h("div", "tags", null, c); m.forces.forEach(x => h("span", "tag soft", x, g)); }
     if (m.limites) h("p", "muted small", "Limite : " + m.limites, c);
+    const shows = EXEMPLES.filter(x => x.modele === m.id && x.fichier);
+    if (shows.length) { const g = h("div", "ex-strip", null, c); shows.forEach(x => exampleTile(x, g)); }
     const act = h("div", "cat-act", null, c);
     const legal = h("span", "muted small", [m.licence, m.date].filter(Boolean).join(" · "), act);
     if (m.repo && /^[\w.-]+\/[\w.-]+$/.test(m.repo)) {
@@ -985,6 +989,62 @@
       }, act);
       btn("Annuler", "ghost", closeSheet, act);
     });
+  }
+
+  // Vrais résultats obtenus avec les modèles du catalogue (exemples/exemples.js). Tout est affiché comme du texte ou une image :
+  // le code écrit par une IA n'est jamais lancé ici.
+  const EXEMPLES = (window.NEXO_EXEMPLES || {}).liste || [];
+  function exampleTile(x, parent, caption) {
+    const b = h("button", "ex-tile", null, parent);
+    b.type = "button";
+    const i = h("img", null, null, b);
+    i.src = "exemples/" + x.fichier; i.loading = "lazy"; i.decoding = "async"; i.alt = `${x.nom} : ${x.titre}`;
+    if (caption) { h("b", null, x.nom, b); h("span", null, caption, b); }
+    b.addEventListener("click", () => exampleSheet(x));
+    return b;
+  }
+  function exampleSheet(x) {
+    const m = S.catalogue && S.catalogue.modeles.find(y => y.id === x.modele);
+    openSheet(sh => {
+      h("h3", null, `${x.nom} · ${x.titre}`, sh);
+      const i = h("img", "ex-big", null, sh);
+      i.src = "exemples/" + x.fichier; i.alt = `${x.nom} : ${x.titre}`;
+      h("p", "small", "Demande : " + x.demande, sh);
+      if (x.reponse) h("p", "bubble user", x.reponse, sh);
+      if (x.note) h("p", "muted small", x.note, sh);
+      if (x.code) { const d = h("details", null, null, sh); h("summary", "small", "Voir le code écrit par l'IA", d); h("pre", "prompt", x.code, d); }
+      const act = h("div", "actions", null, sh);
+      if (m && !m.installe && m.moteur_ok) btn("Installer ce modèle", "primary", () => installForm(m), act);
+      btn("Fermer", "ghost", closeSheet, act);
+    });
+  }
+  function modelsExamples(p) {
+    const box = h("div", "page", null, p);
+    empty(box, "Chargement…");
+    const gen = S.renderGen;
+    Promise.all([loadCatalogue(), S.ias ? null : api("/ia").then(j => { S.ias = j; })]).then(([cat]) => {
+      if (gen !== S.renderGen) return;
+      box.textContent = "";
+      const of = id => cat.modeles.find(m => m.id === id);
+      const how = x => { const m = of(x.modele); return !m ? "" : [paramsText(m.params_m), m.vitesse ? speedText(m.vitesse, "tokens/s") : speedText(m.duree_s, "secondes")].join(" · "); };
+      h("p", "muted small", (window.NEXO_EXEMPLES || {}).note || "Pas encore d'exemple.", box);
+      ((window.NEXO_EXEMPLES || {}).groupes || []).forEach(g => {
+        const list = EXEMPLES.filter(x => x.groupe === g.id);
+        if (!list.length && !g.vide) return;
+        const c = card(box, g.titre, g.sous);
+        if (!list.length) return void h("p", "muted small", g.vide, c);
+        if (list.some(x => x.fichier)) {
+          const grid = h("div", "ex-grid", null, c);
+          list.forEach(x => exampleTile(x, grid, how(x)));
+        } else list.forEach(x => {
+          const r = h("div", "ex-text", null, c);
+          const t = h("div", "title", x.nom, r);
+          h("span", "muted small", " " + how(x), t);
+          h("p", "bubble user", x.reponse, r);
+          if (x.note) h("p", "muted small", x.note, r);
+        });
+      });
+    }).catch(e => { if (gen === S.renderGen) { box.textContent = ""; failed(box, e); } });
   }
 
   function modelsPower(p) {

@@ -6,6 +6,7 @@ Tableau de bord administrateur du serveur NEXO, fait pour le téléphone.
 - Système : RAM partagée du Jetson (limite des IA 6,5 Go), processeur, GPU, températures
 - Modèles : catalogue Hugging Face choisi pour le Jetson, installation en un appui (la route se crée toute seule), IA principale,
   vitesse calculée et mesurée, stockage libre
+- Exemples : vrais résultats des modèles (dossier `exemples/`), pour choisir en connaissance de cause
 - En direct : comptes créés ou supprimés, signalements, vues des nouveautés, chats de ban, bans, incidents
 - Comptes : liste, recherche, détail, avertir, bannir, supprimer
 - Gestion : signalements, bans et chat de ban, annonces et leurs vues, état des IA, prompts système,
