@@ -17,6 +17,11 @@ Tableau de bord administrateur du serveur NEXO, fait pour le téléphone.
 Settings → Pages → Source : « Deploy from a branch » → Branch : `main` / `(root)` → Save.
 Le site sera à l'adresse https://loubax250x-code.github.io/Analytique/ (GitHub Pages gratuit demande un dépôt public).
 
+## Préparer sans Jetson
+
+Tant qu'aucun serveur NEXO 4 ne répond, « Voir les modèles » ouvre le catalogue, les exemples et la puissance calculée.
+C'est une copie (`exemples/catalogue.js`) : rien ne s'installe et aucune donnée du serveur n'est montrée.
+
 ## Première connexion
 
 1. Le Jetson doit avoir le serveur NEXO 4 (`sudo python3 server.py install`).
