@@ -1183,7 +1183,8 @@
         if (g.image) montrer(Object.assign(h("img", "ex-big", null, c), { alt: "L'image montrée à tous les modèles" }), g.image);
         if (!g.textes && list.some(x => x.fichier)) {
           const grid = h("div", "ex-grid", null, c);
-          list.forEach(x => exampleTile(x, grid, how(x)));
+          const seul = x => list.filter(y => y.modele === x.modele).length === 1;     // un même modèle montre plusieurs résultats : on dit lesquels
+          list.forEach(x => exampleTile(x, grid, seul(x) ? how(x) : x.titre));
         } else list.forEach(x => {
           const r = h("div", "ex-text", null, c);
           const t = h("div", "title", x.nom, r);
