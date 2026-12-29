@@ -2,6 +2,8 @@
    Sécurité :
    - un seul compte existe, créé une fois sur le serveur ; 3 passages, un code chacun. Les codes ne sont jamais gardés ici.
    - ce téléphone ne garde qu'un « jeton d'appareil » : sans le code 1, il n'ouvre rien, et 5 erreurs le rendent inutile.
+   - le dépôt de ce site est public : le catalogue et les exemples y sont donc rangés chiffrés (dossier coffre/), et seul le
+     compte unique les ouvre. Rien ici ne sait créer un compte.
    - tout ce qui vient du serveur (pseudos, messages, noms de modèles…) est affiché avec textContent :
      un pseudo piégé ne peut pas exécuter de script ici.
    - l'appli se verrouille après 10 minutes d'absence. */
@@ -131,6 +133,75 @@
     return j;
   }
 
+  // ------------------------------------------------------------------ le coffre : catalogue et exemples, chiffrés dans le dépôt public
+  // La clé est enfermée par le pseudo et les 3 codes ensemble (coffre/serrure.json). Une fois ouverte, elle reste sur cet appareil sous
+  // une forme que même cette page ne peut pas relire, seulement utiliser. Avec le Jetson, c'est lui qui la donne au compte unique.
+  const C = { cle: null, doc: null, vues: new Map() };
+  const octets = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  function tiroir(faire) {                                 // petite base du navigateur : une seule case, « cle »
+    return new Promise((ok, no) => {
+      const o = indexedDB.open("nexo_analytique", 1);
+      o.onupgradeneeded = () => o.result.createObjectStore("coffre");
+      o.onerror = () => no(o.error);
+      o.onsuccess = () => {
+        const t = o.result.transaction("coffre", "readwrite"), q = faire(t.objectStore("coffre"));
+        t.oncomplete = () => { o.result.close(); ok(q.result); };
+        t.onerror = t.onabort = () => { o.result.close(); no(t.error); };
+      };
+    });
+  }
+  const cleAes = brut => crypto.subtle.importKey("raw", brut, "AES-GCM", false, ["decrypt"]);
+  const dechiffrer = (cle, b, nom) => crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12), additionalData: new TextEncoder().encode(nom) }, cle, b.slice(12));
+  async function fichierCoffre(nom) {
+    const r = await fetch("coffre/" + nom, { credentials: "omit" }).catch(() => null);
+    if (!r || !r.ok) throw new Error("Le site n'a pas pu se charger en entier. Vérifie ta connexion, puis réessaie.");
+    return r;
+  }
+  async function garderCle(brut) {
+    C.cle = await cleAes(brut);
+    try { await tiroir(t => t.put(C.cle, "cle")); } catch (e) { /* navigation privée : la clé vit jusqu'à la fermeture de l'onglet */ }
+  }
+  async function cleConnue() {
+    if (!C.cle) try { C.cle = (await tiroir(t => t.get("cle"))) || null; } catch (e) { C.cle = null; }
+    return C.cle;
+  }
+  async function oublierCle() {
+    C.cle = null; C.doc = null;
+    C.vues.forEach(v => v.then(URL.revokeObjectURL, () => { /* jamais ouverte */ }));
+    C.vues.clear();
+    try { await tiroir(t => t.delete("cle")); } catch (e) { /* rien n'était gardé */ }
+  }
+  async function ouvrirAvecCodes(pseudo, codes) {
+    const s = await (await fichierCoffre("serrure.json")).json();
+    const secret = new TextEncoder().encode([pseudo, ...codes].map(x => x.trim().toLowerCase()).join("\n"));
+    const base = await crypto.subtle.importKey("raw", secret, "PBKDF2", false, ["deriveKey"]);
+    const serrure = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: octets(s.sel), iterations: s.tours }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    let brut;
+    try { brut = await dechiffrer(serrure, octets(s.cle), "serrure"); }
+    catch (e) { throw new Error("Pseudo ou codes refusés. Vérifie-les tous les quatre : le site ne peut pas dire lequel est faux."); }
+    await garderCle(brut);
+  }
+  async function coffre() {                                // { catalogue, exemples }
+    if (C.doc) return C.doc;
+    if (!await cleConnue()) {
+      if (!S.token) throw new Error("Connecte-toi pour voir les exemples.");
+      await garderCle(octets((await api("/coffre")).cle));
+    }
+    const b = new Uint8Array(await (await fichierCoffre("index.bin")).arrayBuffer());
+    try { C.doc = JSON.parse(new TextDecoder().decode(await dechiffrer(C.cle, b, "index"))); }
+    catch (e) { await oublierCle(); throw new Error("La clé de cet appareil n'ouvre plus les exemples : reconnecte-toi."); }
+    return C.doc;
+  }
+  const exemples = () => (C.doc && C.doc.exemples) || { note: "", groupes: [], liste: [] };
+  async function ouvrirFichier(nom) {
+    if (!/^[0-9a-f]{16}$/.test(nom)) throw new Error("Fichier inconnu.");
+    return dechiffrer(C.cle, new Uint8Array(await (await fichierCoffre(nom + ".bin")).arrayBuffer()), nom);
+  }
+  function montrer(img, nom) {                             // pose l'image dès qu'elle est déchiffrée
+    if (!C.vues.has(nom)) C.vues.set(nom, ouvrirFichier(nom).then(b => URL.createObjectURL(new Blob([b], { type: "image/webp" }))));
+    C.vues.get(nom).then(u => { img.src = u; }, () => { C.vues.delete(nom); img.classList.add("fail"); });
+  }
+
   // ------------------------------------------------------------------ connexion / verrouillage
   const L = { mode: "", step: 1, ticket: "", min: 6 };
   function field(label, opts) {
@@ -175,27 +246,36 @@
     let e;
     try { e = await api("/auth/etat", "GET", undefined, true); }
     catch (err) {
-      const retry = { btn: "Voir les modèles", other: ["Réessayer la connexion", () => start()] };
-      if (err.status === 403) return screen("prepare", "Serveur injoignable", "Ce serveur n'accepte pas ce site.", retry);
-      if (stored().appareil) return screen("prepare", "Serveur injoignable", "Vérifie que le Jetson est allumé et connecté à Internet.", retry);
-      return screen("prepare", "En attendant ton Jetson", "Tu peux déjà voir tous les modèles et leurs vrais exemples. La création de ton compte apparaîtra ici dès que ton Jetson sera prêt.", retry);
+      const why = err.status === 403 ? "Ce serveur n'accepte pas ce site." : stored().appareil ? "Vérifie que le Jetson est allumé et connecté à Internet." : "";
+      return askPrepare(why, error);
     }
     L.min = e.code_min || 6;
     if (!e.compte) return askCreate(e);
     if (stored().appareil) return askReturn(error);
     askPassage(1, "", error);
   }
-  // Sans Jetson : catalogue, exemples et puissance, depuis une copie rangée avec le site. Aucune donnée du serveur, rien à installer.
+  // Sans Jetson : le compte unique ouvre le coffre rangé avec le site (catalogue, exemples, puissance). Rien du serveur, rien à installer.
+  async function askPrepare(why, error) {
+    const connu = !!await cleConnue(), titre = why ? "Serveur injoignable" : "En attendant ton Jetson";
+    if (connu) {
+      return screen("prepare", titre, (why ? why + " " : "") + "Tu es déjà connecté sur cet appareil : tu peux voir tous les modèles et leurs vrais exemples.",
+        { btn: "Voir les modèles", other: ["Réessayer la connexion", () => start()], error });
+    }
+    screen("ouvrir", titre, (why ? why + " " : "") + "Connecte-toi avec ton compte unique pour voir les modèles et leurs vrais exemples. Aucun autre compte ne peut être créé.",
+      { btn: "Se connecter", other: ["Réessayer la connexion au Jetson", () => start()], error });
+    L.name = field("Pseudo", { type: "text", maxLength: 24 });
+    L.codes = [1, 2, 3].map(n => field(`Code ${n}`));
+    const ck = h("label", "check", null, $("login-fields"));
+    const voir = h("input", null, null, ck); voir.type = "checkbox";
+    voir.addEventListener("change", () => L.codes.forEach(i => { i.type = voir.checked ? "text" : "password"; }));
+    ck.appendChild(document.createTextNode("Afficher les codes"));
+    focusFirst();
+  }
   async function preview() {
-    try {
-      if (!window.NEXO_CATALOGUE) await new Promise((ok, no) => {
-        const s = h("script", null, null, document.head);
-        s.onload = ok; s.onerror = () => { s.remove(); no(new Error("Le catalogue n'a pas pu se charger. Réessaie.")); };
-        s.src = "exemples/catalogue.js";
-      });
-    } catch (e) { $("login-error").textContent = e.message; return; }
+    try { await coffre(); }
+    catch (e) { if (!C.cle) return start(e.message); $("login-error").textContent = e.message; return; }
     S.preview = true;
-    S.catalogue = window.NEXO_CATALOGUE;
+    S.catalogue = C.doc.catalogue;
     S.ias = { ias: [], moteurs: {} };
     S.page = "models"; S.sub.models = "ex";
     $("login").hidden = true;
@@ -250,6 +330,14 @@
     err.textContent = "";
     if (L.mode === "prepare") { b.disabled = true; await preview(); b.disabled = false; return; }
     const codes = (L.codes || []).map(i => i.value.trim());
+    if (L.mode === "ouvrir") {
+      if (!L.name.value.trim() || codes.some(c => !c)) { err.textContent = "Remplis ton pseudo et tes 3 codes."; return; }
+      b.disabled = true; b.textContent = "Vérification…";
+      try { await ouvrirAvecCodes(L.name.value, codes); await preview(); }
+      catch (e) { err.textContent = e.message; }
+      finally { b.disabled = false; if (L.mode === "ouvrir") b.textContent = "Se connecter"; }
+      return;
+    }
     if (L.mode === "create") {
       if (codes.some(c => c.length < L.min)) { err.textContent = `Chaque code doit avoir ${L.min} caractères ou plus.`; return; }
       if (new Set(codes.map(c => c.toLowerCase())).size < 3) { err.textContent = "Les 3 codes doivent être différents."; return; }
@@ -823,7 +911,9 @@
     if (S.preview) {
       const r = h("div", "preview-bar", null, p);
       h("span", "small", "Tu prépares sans ton Jetson.", r);
-      btn("Se connecter", "sm", () => start(), r);
+      const g = h("div", "bar-act", null, r);
+      btn("Réessayer", "sm", () => start(), g);
+      btn("Se déconnecter", "sm ghost", async () => { await oublierCle(); start(); }, g);
     }
     seg(p, (S.preview ? [] : [["mine", "Mes IA"]]).concat([["cat", S.preview ? "Catalogue" : "Ajouter"], ["ex", "Exemples"], ["power", "Puissance"]]), S.sub.models, k => { S.sub.models = k; render(); });
     ({ mine: modelsMine, cat: modelsCatalogue, ex: modelsExamples, power: modelsPower })[S.sub.models](p);
@@ -836,6 +926,7 @@
   }
   async function loadCatalogue(force) {
     if (!S.preview && (!S.catalogue || force)) S.catalogue = await api("/ia/catalogue");
+    if (!C.doc) await coffre().catch(() => { /* sans les exemples, le catalogue du serveur reste utilisable */ });
     return S.catalogue;
   }
   const busyIa = i => i.installation && !["ready", "error", "absent"].includes(i.installation.state);
@@ -974,8 +1065,11 @@
     if (m.francais != null && m.role !== "elisa") add("Français", ["faible", "correct", "bon", "très bon"][m.francais] || "");
     if ((m.forces || []).length) { const g = h("div", "tags", null, c); m.forces.forEach(x => h("span", "tag soft", x, g)); }
     if (m.limites) h("p", "muted small", "Limite : " + m.limites, c);
-    const shows = EXEMPLES.filter(x => x.modele === m.id && x.fichier);
-    if (shows.length) { const g = h("div", "ex-strip", null, c); shows.forEach(x => exampleTile(x, g)); }
+    const shows = exemples().liste.filter(x => x.modele === m.id);
+    if (shows.length) {
+      const g = h("div", "ex-strip", null, c);
+      shows.forEach(x => { if (x.fichier) exampleTile(x, g); if (x.reponse) exampleQuote(x, g); });
+    }
     const act = h("div", "cat-act", null, c);
     const legal = h("span", "muted small", [m.licence, m.date].filter(Boolean).join(" · "), act);
     if (m.repo && /^[\w.-]+\/[\w.-]+$/.test(m.repo)) {
@@ -1029,24 +1123,39 @@
     });
   }
 
-  // Vrais résultats obtenus avec les modèles du catalogue (exemples/exemples.js). Tout est affiché comme du texte ou une image :
+  // Vrais résultats obtenus avec les modèles du catalogue (dans le coffre). Tout est affiché comme du texte, une image ou un objet 3D :
   // le code écrit par une IA n'est jamais lancé ici.
-  const EXEMPLES = (window.NEXO_EXEMPLES || {}).liste || [];
   function exampleTile(x, parent, caption) {
     const b = h("button", "ex-tile", null, parent);
     b.type = "button";
     const i = h("img", null, null, b);
-    i.src = "exemples/" + x.fichier; i.loading = "lazy"; i.decoding = "async"; i.alt = `${x.nom} : ${x.titre}`;
+    i.alt = `${x.nom} : ${x.titre}`;
+    montrer(i, x.affiche || x.fichier);
     if (caption) { h("b", null, x.nom, b); h("span", null, caption, b); }
     b.addEventListener("click", () => exampleSheet(x));
     return b;
+  }
+  function exampleQuote(x, parent) {                       // ce que le modèle a répondu, en petit
+    const b = h("button", "ex-tile ex-quote", null, parent);
+    b.type = "button";
+    b.setAttribute("aria-label", `${x.nom} : lire sa réponse en entier`);
+    h("span", null, x.reponse, b);
+    b.addEventListener("click", () => exampleSheet(x));
   }
   function exampleSheet(x) {
     const m = S.catalogue && S.catalogue.modeles.find(y => y.id === x.modele);
     openSheet(sh => {
       h("h3", null, `${x.nom} · ${x.titre}`, sh);
-      const i = h("img", "ex-big", null, sh);
-      i.src = "exemples/" + x.fichier; i.alt = `${x.nom} : ${x.titre}`;
+      if (x.type === "model/gltf-binary") {
+        const c = h("canvas", "ex-big ex-3d", null, sh), t = h("p", "muted small", "Ouverture de l'objet…", sh);
+        c.setAttribute("role", "img"); c.setAttribute("aria-label", `${x.nom} : ${x.titre}, objet 3D à faire tourner`);
+        ouvrirFichier(x.fichier).then(b => window.NEXO_VUE3D(c, b)).then(() => { t.textContent = "Fais-le tourner avec ton doigt. Deux doigts pour zoomer."; },
+          () => { t.textContent = "Ce navigateur n'a pas pu afficher l'objet 3D."; });
+      } else if (x.fichier) {
+        const i = h("img", "ex-big", null, sh);
+        i.alt = `${x.nom} : ${x.titre}`;
+        montrer(i, x.fichier);
+      }
       h("p", "small", "Demande : " + x.demande, sh);
       if (x.reponse) h("p", "bubble user", x.reponse, sh);
       if (x.note) h("p", "muted small", x.note, sh);
@@ -1060,18 +1169,19 @@
     const box = h("div", "page", null, p);
     empty(box, "Chargement…");
     const gen = S.renderGen;
-    Promise.all([loadCatalogue(), S.ias ? null : api("/ia").then(j => { S.ias = j; })]).then(([cat]) => {
+    Promise.all([loadCatalogue(), coffre(), S.ias ? null : api("/ia").then(j => { S.ias = j; })]).then(([cat]) => {
       if (gen !== S.renderGen) return;
       box.textContent = "";
       const of = id => cat.modeles.find(m => m.id === id);
       const how = x => { const m = of(x.modele); return !m ? "" : [paramsText(m.params_m), m.vitesse ? speedText(m.vitesse, "tokens/s") : speedText(m.duree_s, "secondes")].filter(Boolean).join(" · "); };
-      h("p", "muted small", (window.NEXO_EXEMPLES || {}).note || "Pas encore d'exemple.", box);
-      ((window.NEXO_EXEMPLES || {}).groupes || []).forEach(g => {
-        const list = EXEMPLES.filter(x => x.groupe === g.id);
+      h("p", "muted small", exemples().note || "Pas encore d'exemple.", box);
+      exemples().groupes.forEach(g => {
+        const list = exemples().liste.filter(x => x.groupe === g.id);
         if (!list.length && !g.vide) return;
         const c = card(box, g.titre, g.sous);
         if (!list.length) return void h("p", "muted small", g.vide, c);
-        if (list.some(x => x.fichier)) {
+        if (g.image) montrer(Object.assign(h("img", "ex-big", null, c), { alt: "L'image montrée à tous les modèles" }), g.image);
+        if (!g.textes && list.some(x => x.fichier)) {
           const grid = h("div", "ex-grid", null, c);
           list.forEach(x => exampleTile(x, grid, how(x)));
         } else list.forEach(x => {
