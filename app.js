@@ -942,24 +942,32 @@
       box.textContent = "";
       const flat = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
       const words = flat(S.catQuery).split(/\s+/).filter(Boolean);
-      const list = S.catalogue.modeles.filter(m => m.role === S.catRole
+      const all = S.catalogue.modeles.filter(m => m.role === S.catRole), who = ROLES[S.catRole][0];
+      const now = all.filter(m => m.installe).sort((a, b) => a.params_m - b.params_m)
+        .concat(S.ias.ias.filter(i => i.role === S.catRole && !S.catalogue.modeles.some(m => m.id === i.catalogue))      // installé, mais plus proposé
+          .map(i => ({ role: i.role, installe: i.adresse, nom: i.modele, description: i.description, params: i.params, disque_mo: i.disque_mo, ram_mo: i.ram_mo })));
+      h("div", "section-title", now.length > 1 ? "Tes modèles actuels" : "Ton modèle actuel", box);      // le repère, toujours en premier
+      if (now.length) now.forEach(m => catalogueCard(m, box));
+      else h("p", "muted small", `Pas encore de ${who} : choisis son premier modèle ici.`, box);
+      const list = all.filter(m => !m.installe
         && words.every(w => flat([m.nom, m.description, m.licence, (m.forces || []).join(" ")].join(" ")).includes(w)))
         .sort((a, b) => a.params_m - b.params_m);
-      if (!list.length) return empty(box, "Aucun modèle ne correspond.");
+      h("div", "section-title", S.preview ? "Pour la suite" : "À ajouter", box);
+      if (!list.length) return empty(box, words.length ? "Aucun modèle ne correspond." : "Tu as déjà tous les modèles.");
       list.forEach(m => catalogueCard(m, box));
     }
   }
   function catalogueCard(m, box) {
-    const c = h("section", "card cat", null, box);
+    const c = h("section", "card cat" + (m.installe ? " now" : ""), null, box);
     const top = h("div", "cat-top", null, c);
     const t = h("div", "main", null, top);
-    const name = h("h3", null, m.nom, t);
-    if (m.conseille) h("span", "tag good", "conseillé", name);
-    if (m.installe) h("span", "tag", nameOf(m.installe), name);
-    h("p", "muted small", m.description, t);
+    const name = h("h3", null, m.installe ? nameOf(m.installe) : m.nom, t);
+    if (m.installe) h("span", "tag", "actuel", name);
+    else if (m.conseille) h("span", "tag good", "conseillé", name);
+    h("p", "muted small", (m.installe ? m.nom + " · " : "") + m.description, t);
     const f = h("dl", "facts", null, c);
     const add = (k, v) => { if (!v) return; const d = h("div", null, null, f); h("dt", null, k, d); h("dd", null, v, d); };
-    add("Taille", paramsText(m.params_m));
+    add("Taille", m.params_m ? paramsText(m.params_m) : m.params);
     add("Stockage", goDisk(m.disque_mo));
     add("Mémoire", goDisk(m.ram_mo));
     add(m.vitesse ? "Vitesse" : "Durée", m.vitesse ? speedText(m.vitesse, "tokens/s") : speedText(m.duree_s, "secondes"));
@@ -1056,7 +1064,7 @@
       if (gen !== S.renderGen) return;
       box.textContent = "";
       const of = id => cat.modeles.find(m => m.id === id);
-      const how = x => { const m = of(x.modele); return !m ? "" : [paramsText(m.params_m), m.vitesse ? speedText(m.vitesse, "tokens/s") : speedText(m.duree_s, "secondes")].join(" · "); };
+      const how = x => { const m = of(x.modele); return !m ? "" : [paramsText(m.params_m), m.vitesse ? speedText(m.vitesse, "tokens/s") : speedText(m.duree_s, "secondes")].filter(Boolean).join(" · "); };
       h("p", "muted small", (window.NEXO_EXEMPLES || {}).note || "Pas encore d'exemple.", box);
       ((window.NEXO_EXEMPLES || {}).groupes || []).forEach(g => {
         const list = EXEMPLES.filter(x => x.groupe === g.id);
