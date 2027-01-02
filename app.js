@@ -1,12 +1,10 @@
-/* Analytique NEXO : tableau de bord administrateur du serveur NEXO.
+/* Analytique NEXO : le tableau de bord du serveur NEXO.
    Sécurité :
-   - un seul compte existe, créé une fois sur le serveur ; 3 passages, un code chacun. Les codes ne sont jamais gardés ici.
+   - un seul compte existe, créé une fois avec le code donné par le serveur ; 3 passages, un code chacun. Les codes ne sont jamais gardés ici.
    - ce téléphone ne garde qu'un « jeton d'appareil » : sans le code 1, il n'ouvre rien, et 5 erreurs le rendent inutile.
-   - le dépôt de ce site est public : le catalogue et les exemples y sont donc rangés chiffrés (dossier coffre/), et seul le
-     compte unique les ouvre. Rien ici ne sait créer un compte.
-   - tout ce qui vient du serveur (pseudos, messages, noms de modèles…) est affiché avec textContent :
-     un pseudo piégé ne peut pas exécuter de script ici.
-   - l'appli se verrouille après 10 minutes d'absence. */
+   - tout ce qui vient du serveur (pseudos, messages…) est affiché avec textContent : un pseudo piégé ne peut pas exécuter de script ici.
+   - l'appli se verrouille après 10 minutes d'absence.
+   - aucune clé d'API n'arrive jamais ici : le serveur dit seulement si elle est là. */
 (function () {
   "use strict";
 
@@ -20,14 +18,8 @@
     return n;
   }
   function svgIcon(path, parent) {
-    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    s.setAttribute("viewBox", "0 0 24 24");
-    s.setAttribute("fill", "none");
-    s.setAttribute("stroke", "currentColor");
-    s.setAttribute("stroke-width", "2");
-    s.setAttribute("stroke-linecap", "round");
-    s.setAttribute("stroke-linejoin", "round");
-    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+    for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) s.setAttribute(k, v);
     p.setAttribute("d", path);
     s.appendChild(p);
     if (parent) parent.appendChild(s);
@@ -40,175 +32,104 @@
     return b;
   }
   const nf = new Intl.NumberFormat("fr-FR");
-  const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
-  const MONTHS_LONG = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+  const nombre = n => nf.format(Math.round(n || 0));
+  const s_ = (n, mot) => `${nombre(n)} ${mot}${Math.abs(n) >= 2 ? "s" : ""}`;
+  // Les API sont facturées en dollars. Les petites sommes gardent assez de chiffres pour être lues.
+  const dollars = (v, min, max) => (Number(v) || 0).toLocaleString("fr-FR", { minimumFractionDigits: min, maximumFractionDigits: max }) + "\u00a0$";        // espace insécable : le $ ne passe jamais à la ligne
+  function usd(v) {
+    v = Number(v) || 0;
+    const d = v === 0 ? 0 : v < 0.01 ? 4 : v < 1 ? 3 : 2;
+    return v > 0 && v < 0.0001 ? "moins de 0,0001 $" : dollars(v, d, d);
+  }
+  const gros = v => v > 0 && v < 0.01 ? usd(v) : dollars(v, 2, 2);          // les grands nombres et les budgets
+  const prix = v => dollars(v, 2, 4);
+  const pct = (a, b) => b > 0 ? Math.min(100, Math.round(a / b * 100)) : 0;
+  const MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
   const pad = n => String(n).padStart(2, "0");
-  function hm(ts) { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
-  function dateLong(ts) { const d = new Date(ts); return `${d.getDate()} ${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()} à ${hm(ts)}`; }
+  const hm = ts => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const quand = ts => { const d = new Date(ts); return `${d.getDate()} ${MOIS[d.getMonth()]} ${d.getFullYear()} à ${hm(ts)}`; };
+  const jourCourt = j => `${+j.slice(8)} ${MOIS[+j.slice(5, 7) - 1]}`;
+  const moisCourt = m => `${MOIS[+m.slice(5, 7) - 1]} ${m.slice(2, 4)}`;
   function ago(ts) {
     const s = Math.max(0, (Date.now() - ts) / 1000);
     if (s < 45) return "à l'instant";
     if (s < 3600) return `il y a ${Math.round(s / 60)} min`;
-    const d = new Date(ts), now = new Date();
+    const d = new Date(ts), now = new Date(), hier = new Date(now);
+    hier.setDate(now.getDate() - 1);
     if (d.toDateString() === now.toDateString()) return `aujourd'hui à ${hm(ts)}`;
-    const y = new Date(now); y.setDate(now.getDate() - 1);
-    if (d.toDateString() === y.toDateString()) return `hier à ${hm(ts)}`;
-    return `${d.getDate()} ${MONTHS[d.getMonth()]} à ${hm(ts)}`;
+    if (d.toDateString() === hier.toDateString()) return `hier à ${hm(ts)}`;
+    return `${d.getDate()} ${MOIS[d.getMonth()]} à ${hm(ts)}`;
   }
-  function duration(s) {
-    s = Math.round(s);
+  function duree(s) {
+    s = Math.max(0, Math.round(s));
     if (s < 60) return `${s} s`;
     if (s < 3600) return `${Math.round(s / 60)} min`;
     if (s < 86400) return `${Math.floor(s / 3600)} h ${pad(Math.floor((s % 3600) / 60))}`;
     return `${Math.floor(s / 86400)} j ${Math.floor((s % 86400) / 3600)} h`;
   }
-  function goDisk(mo) { return (mo / 1000).toLocaleString("fr-FR", { maximumFractionDigits: mo < 10000 ? 1 : 0 }) + " Go"; }
-  function go(mb) { return (mb / 1024).toLocaleString("fr-FR", { maximumFractionDigits: 2, minimumFractionDigits: 1 }) + " Go"; }
   function toast(msg) {
     const t = $("toast");
     t.textContent = msg;
     t.hidden = false;
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => { t.hidden = true; }, 2600);
+    toast._t = setTimeout(() => { t.hidden = true; }, 3000);
   }
-  // une couleur par rôle (jamais par rang) : OXYGÈNE 1 et OXYGÈNE 2 ont la même
-  const ROLES = {
-    zephyr: ["ZÉPHYR", "--s1", "Discussion"], oxygene: ["OXYGÈNE", "--s2", "Code"], elisa: ["ELISA", "--s3", "Image"],
-    fred: ["FRED", "--s4", "Vidéo"], haywen: ["HAYWEN", "--s5", "Photo vers 3D"], quyn: ["QUYN", "--s6", "Inspection d'image"],
-  };
-  const roleOf = slug => String(slug || "").replace(/-\d+$/, "");
-  const colorOf = slug => (ROLES[roleOf(slug)] || [])[1] || "--axis";
-  const nameOf = slug => {
-    const r = ROLES[roleOf(slug)], n = /-(\d+)$/.exec(slug || "");
-    return r ? `${r[0]} ${n ? n[1] : 1}` : String(slug || "?");
-  };
+  // Une couleur par IA, toujours la même
+  const IAS = { zephyr: ["ZÉPHYR", "--s1"], oxygene: ["OXYGÈNE", "--s2"], elisa: ["ELISA", "--s3"], quyn: ["QUYN", "--s4"], secretaire: ["Petite IA", "--s5"] };
+  const ORDRE = Object.keys(IAS);
+  const iaNom = id => (IAS[id] || [id])[0];
+  const iaCoul = id => `var(${(IAS[id] || ["", "--axis"])[1]})`;
   const EFFORT = { faible: "Faible", moyen: "Moyen", eleve: "Élevé" };
+  const unite = (ia, n) => ia === "elisa" ? s_(n, "crédit") : ia === "images" ? s_(n, "image") : s_(n, "token");
 
   // ------------------------------------------------------------------ ce qui reste sur ce téléphone
-  const STORE = "nexo_analytique_v2";                 // { url, appareil } : jamais un code
-  const SESSION = "nexo_analytique_session";          // session en cours, le temps que l'onglet reste ouvert
+  const STORE = "nexo_analytique_v3";                 // { url, appareil } : jamais un code
+  const SESSION = "nexo_analytique_session";          // le temps que l'onglet reste ouvert
   const THEME = "nexo_analytique_theme";
   const ABSENCE = 10 * 60 * 1000;
-  localStorage.removeItem("nexo_analytique_v1");      // ancien jeton administrateur : il ne sert plus
+  ["nexo_analytique_v1", "nexo_analytique_v2"].forEach(k => localStorage.removeItem(k));     // l'ancien serveur : ces jetons n'ouvrent plus rien
+  try { indexedDB.deleteDatabase("nexo_analytique"); } catch (e) { /* rien à effacer */ }
   function stored() { try { return JSON.parse(localStorage.getItem(STORE) || "null") || {}; } catch (e) { return {}; } }
   function keep(change) { localStorage.setItem(STORE, JSON.stringify(Object.assign(stored(), change))); }
   function keepSession() {
-    if (S.token) sessionStorage.setItem(SESSION, JSON.stringify({ t: S.token, vu: Date.now() }));
+    if (S.token) sessionStorage.setItem(SESSION, JSON.stringify({ t: S.token, n: S.name, vu: Date.now() }));
     else sessionStorage.removeItem(SESSION);
   }
   const deviceName = () => {
     const u = navigator.userAgent;
-    const os = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Téléphone Android" : /Windows/.test(u) ? "PC Windows"
-      : /Mac/.test(u) ? "Mac" : /Linux/.test(u) ? "PC Linux" : "Appareil";
-    return os + (/Firefox/.test(u) ? " · Firefox" : /Edg\//.test(u) ? " · Edge" : /Chrome/.test(u) ? " · Chrome" : /Safari/.test(u) ? " · Safari" : "");
+    const os = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Téléphone Android" : /Windows/.test(u) ? "PC Windows" : /Mac/.test(u) ? "Mac" : /Linux/.test(u) ? "PC Linux" : "Appareil";
+    return os + (/Firefox/.test(u) ? " · Firefox" : /Edg\//.test(u) ? " · Edge" : /Chrome|CriOS/.test(u) ? " · Chrome" : /Safari/.test(u) ? " · Safari" : "");
   };
 
   // ------------------------------------------------------------------ état
-  const S = {
-    url: "", token: "", page: "home", sub: { stats: "req", manage: "mod", models: "mine" },
-    catRole: "zephyr", catQuery: "", catalogue: null, ias: null, name: "",
-    events: [], lastId: 0, unseenLive: 0, overview: null, statsDays: 30, sysMinutes: 60,
-    liveFilter: "all", accQuery: "", accSort: "recent", timers: [], hiddenAt: 0, renderGen: 0,
-  };
+  const S = { url: "", token: "", name: "", page: "accueil", gestion: "mod", jours: 30, events: [], lastId: 0, unseen: 0, filtre: "tout", q: "", tri: "recent", accueil: null, aTraiter: null, timers: [], hiddenAt: 0, gen: 0 };
 
   // ------------------------------------------------------------------ API
-  class ApiError extends Error { constructor(status, body) { super((body && (body.message || body.error)) || ("HTTP " + status)); this.status = status; this.body = body; } }
+  class ApiError extends Error { constructor(status, body) { super((body && body.message) || (status ? "Erreur " + status : "Serveur injoignable")); this.status = status; this.body = body; } }
   async function api(path, method, body, libre) {          // libre : pages de connexion, sans session
-    const opts = { method: method || "GET", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
-      headers: {} };
-    if (S.token) opts.headers["Authorization"] = "Bearer " + S.token;
+    const opts = { method: method || "GET", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", headers: {} };
+    if (S.token) opts.headers.Authorization = "Bearer " + S.token;
     if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
-    let r;
-    try {
-      r = await fetch(S.url + "/admin/api" + path, opts);
-    } catch (e) {
-      setOnline(false, "Hors ligne");
-      throw new ApiError(0, { message: "Serveur injoignable" });
-    }
-    let j = null;
+    let r, j = null;
+    try { r = await fetch(S.url + "/admin/api" + path, opts); }
+    catch (e) { setOnline(false, "Hors ligne"); throw new ApiError(0); }
     try { j = await r.json(); } catch (e) { j = null; }
     if (r.status === 401 && !libre) { if (S.token) lock("Session terminée : entre ton code."); throw new ApiError(401, j); }
     if (!r.ok) throw new ApiError(r.status, j);
     if (S.token) keepSession();
     return j;
   }
-
-  // ------------------------------------------------------------------ le coffre : catalogue et exemples, chiffrés dans le dépôt public
-  // La clé est enfermée par le pseudo et les 3 codes ensemble (coffre/serrure.json). Une fois ouverte, elle reste sur cet appareil sous
-  // une forme que même cette page ne peut pas relire, seulement utiliser. Avec le Jetson, c'est lui qui la donne au compte unique.
-  const C = { cle: null, doc: null, vues: new Map() };
-  const octets = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  function tiroir(faire) {                                 // petite base du navigateur : une seule case, « cle »
-    return new Promise((ok, no) => {
-      const o = indexedDB.open("nexo_analytique", 1);
-      o.onupgradeneeded = () => o.result.createObjectStore("coffre");
-      o.onerror = () => no(o.error);
-      o.onsuccess = () => {
-        const t = o.result.transaction("coffre", "readwrite"), q = faire(t.objectStore("coffre"));
-        t.oncomplete = () => { o.result.close(); ok(q.result); };
-        t.onerror = t.onabort = () => { o.result.close(); no(t.error); };
-      };
-    });
-  }
-  const cleAes = brut => crypto.subtle.importKey("raw", brut, "AES-GCM", false, ["decrypt"]);
-  const dechiffrer = (cle, b, nom) => crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12), additionalData: new TextEncoder().encode(nom) }, cle, b.slice(12));
-  async function fichierCoffre(nom) {
-    const r = await fetch("coffre/" + nom, { credentials: "omit" }).catch(() => null);
-    if (!r || !r.ok) throw new Error("Le site n'a pas pu se charger en entier. Vérifie ta connexion, puis réessaie.");
-    return r;
-  }
-  async function garderCle(brut) {
-    C.cle = await cleAes(brut);
-    try { await tiroir(t => t.put(C.cle, "cle")); } catch (e) { /* navigation privée : la clé vit jusqu'à la fermeture de l'onglet */ }
-  }
-  async function cleConnue() {
-    if (!C.cle) try { C.cle = (await tiroir(t => t.get("cle"))) || null; } catch (e) { C.cle = null; }
-    return C.cle;
-  }
-  async function oublierCle() {
-    C.cle = null; C.doc = null;
-    C.vues.forEach(v => v.then(URL.revokeObjectURL, () => { /* jamais ouverte */ }));
-    C.vues.clear();
-    try { await tiroir(t => t.delete("cle")); } catch (e) { /* rien n'était gardé */ }
-  }
-  async function ouvrirAvecCodes(pseudo, codes) {
-    const s = await (await fichierCoffre("serrure.json")).json();
-    const secret = new TextEncoder().encode([pseudo, ...codes].map(x => x.trim().toLowerCase()).join("\n"));
-    const base = await crypto.subtle.importKey("raw", secret, "PBKDF2", false, ["deriveKey"]);
-    const serrure = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: octets(s.sel), iterations: s.tours }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
-    let brut;
-    try { brut = await dechiffrer(serrure, octets(s.cle), "serrure"); }
-    catch (e) { throw new Error("Pseudo ou codes refusés. Vérifie-les tous les quatre : le site ne peut pas dire lequel est faux."); }
-    await garderCle(brut);
-  }
-  async function coffre() {                                // { catalogue, exemples }
-    if (C.doc) return C.doc;
-    if (!await cleConnue()) {
-      if (!S.token) throw new Error("Connecte-toi pour voir les exemples.");
-      await garderCle(octets((await api("/coffre")).cle));
-    }
-    const b = new Uint8Array(await (await fichierCoffre("index.bin")).arrayBuffer());
-    try { C.doc = JSON.parse(new TextDecoder().decode(await dechiffrer(C.cle, b, "index"))); }
-    catch (e) { await oublierCle(); throw new Error("La clé de cet appareil n'ouvre plus les exemples : reconnecte-toi."); }
-    return C.doc;
-  }
-  const exemples = () => (C.doc && C.doc.exemples) || { note: "", groupes: [], liste: [] };
-  async function ouvrirFichier(nom) {
-    if (!/^[0-9a-f]{16}$/.test(nom)) throw new Error("Fichier inconnu.");
-    return dechiffrer(C.cle, new Uint8Array(await (await fichierCoffre(nom + ".bin")).arrayBuffer()), nom);
-  }
-  function montrer(img, nom) {                             // pose l'image dès qu'elle est déchiffrée
-    if (!C.vues.has(nom)) C.vues.set(nom, ouvrirFichier(nom).then(b => URL.createObjectURL(new Blob([b], { type: "image/webp" }))));
-    C.vues.get(nom).then(u => { img.src = u; }, () => { C.vues.delete(nom); img.classList.add("fail"); });
+  // Une action : elle part, puis on dit si ça a marché
+  async function faire(path, method, body, ok) {
+    try { const j = await api(path, method, body); if (ok) toast(ok); return j || true; }
+    catch (e) { toast(e.message); return null; }
   }
 
   // ------------------------------------------------------------------ connexion / verrouillage
-  const L = { mode: "", step: 1, ticket: "", min: 6 };
-  function field(label, opts) {
-    const f = h("div", "field", null, $("login-fields"));
-    const lb = h("label", null, label, f);
-    const i = h("input", "input", null, f);
-    i.id = "lf-" + $("login-fields").children.length;
+  const L = { mode: "", ticket: "", step: 1, min: 8 };
+  function field(label, opts, parent) {
+    const box = parent || $("login-fields"), f = h("div", "field", null, box), lb = h("label", null, label, f), i = h("input", "input", null, f);
+    i.id = "f" + Math.random().toString(36).slice(2, 9);
     lb.htmlFor = i.id;
     Object.assign(i, { type: "password", autocomplete: "off", spellcheck: false, maxLength: 64 }, opts);
     i.setAttribute("autocapitalize", "off");
@@ -235,66 +156,27 @@
       li.setAttribute("aria-label", `Passage ${i + 1}` + (i + 1 < o.step ? " réussi" : ""));
     });
   }
-  function focusFirst() { const i = $("login-fields").querySelector("input"); if (i) setTimeout(() => i.focus(), 60); }
+  const focusFirst = () => { const i = $("login-fields").querySelector("input"); if (i) setTimeout(() => i.focus(), 60); };
 
   async function start(error) {               // choisit le bon écran d'après l'état du serveur
-    const st = stored();
-    if (S.preview) { S.preview = false; S.catalogue = null; S.ias = null; S.page = "home"; S.sub.models = "mine"; $("app").classList.remove("preview"); }
-    S.url = st.url || "https://api.nexoagi.fr";
+    S.url = stored().url || "https://api.nexoagi.fr";
     $("f-url").value = S.url;
     screen("wait", "Connexion au serveur…", "", { error });
     let e;
     try { e = await api("/auth/etat", "GET", undefined, true); }
     catch (err) {
-      const why = err.status === 403 ? "Ce serveur n'accepte pas ce site." : stored().appareil ? "Vérifie que le Jetson est allumé et connecté à Internet." : "";
-      return askPrepare(why, error);
+      return screen("off", "Serveur injoignable", err.status === 403 ? "Ce serveur n'accepte pas ce site. Ajoute son adresse dans SITES_ADMIN, dans les réglages du serveur."
+        : err.status === 429 ? err.message : "Vérifie que le serveur NEXO est lancé et que le tunnel Cloudflare marche.", { error, other: ["Réessayer", () => start()] });
     }
-    L.min = e.code_min || 6;
-    if (!e.compte) return askCreate(e);
+    L.min = e.code_min || 8;
+    if (!e.compte) return askCreate(e, error);
     if (stored().appareil) return askReturn(error);
     askPassage(1, "", error);
   }
-  // Sans Jetson : le compte unique ouvre le coffre rangé avec le site (catalogue, exemples, puissance). Rien du serveur, rien à installer.
-  async function askPrepare(why, error) {
-    const connu = !!await cleConnue(), titre = why ? "Serveur injoignable" : "En attendant ton Jetson";
-    if (connu) {
-      return screen("prepare", titre, (why ? why + " " : "") + "Tu es déjà connecté sur cet appareil : tu peux voir tous les modèles et leurs vrais exemples.",
-        { btn: "Voir les modèles", other: ["Réessayer la connexion", () => start()], error });
-    }
-    screen("ouvrir", titre, (why ? why + " " : "") + "Connecte-toi avec ton compte unique pour voir les modèles et leurs vrais exemples. Aucun autre compte ne peut être créé.",
-      { btn: "Se connecter", other: ["Réessayer la connexion au Jetson", () => start()], error });
-    L.name = field("Pseudo", { type: "text", maxLength: 24 });
-    L.codes = [1, 2, 3].map(n => field(`Code ${n}`));
-    const ck = h("label", "check", null, $("login-fields"));
-    const voir = h("input", null, null, ck); voir.type = "checkbox";
-    voir.addEventListener("change", () => L.codes.forEach(i => { i.type = voir.checked ? "text" : "password"; }));
-    ck.appendChild(document.createTextNode("Afficher les codes"));
-    focusFirst();
-  }
-  async function preview() {
-    try { await coffre(); }
-    catch (e) { if (!C.cle) return start(e.message); $("login-error").textContent = e.message; return; }
-    S.preview = true;
-    S.catalogue = C.doc.catalogue;
-    S.ias = { ias: [], moteurs: {} };
-    S.page = "models"; S.sub.models = "ex";
-    $("login").hidden = true;
-    $("app").hidden = false;
-    $("app").classList.add("preview");
-    $("srv-dot").className = "dot off";
-    $("srv-text").textContent = "Sans Jetson";
-    render();
-    window.scrollTo(0, 0);
-  }
-  function askCreate(e) {
-    if (!e.creation_s) {
-      return screen("closed", "Aucun compte", "La création est fermée. Sur le Jetson, lance : sudo python3 server.py reset-compte. Tu auras 1 heure pour créer ton compte unique.", { other: ["Réessayer", () => start()] });
-    }
-    if (!e.maison) {
-      return screen("away", "Connecte-toi à la maison", "Le compte unique ne peut être créé que depuis la même box que le Jetson. Passe sur le Wi-Fi de la maison (coupe la 4G/5G et le VPN), puis réessaie.", { other: ["Réessayer", () => start()] });
-    }
-    screen("create", "Crée ton compte unique", `C'est le seul compte : ensuite, plus personne ne pourra en créer. Choisis 3 codes différents (${L.min} caractères ou plus) et note-les.`,
-      { btn: "Créer mon compte" });
+  function askCreate(e, error) {
+    if (!e.creation) return screen("closed", "Aucun compte pour l'instant", "Sur la machine du serveur, lance : python3 serveur_nexo.py code-admin. Il te donne un code qui marche une seule fois, pendant 1 heure.", { error, other: ["J'ai mon code", () => start()] });
+    screen("create", "Crée ton compte unique", `C'est le seul compte : ensuite, personne ne pourra en créer un autre. Choisis 3 codes différents de ${L.min} caractères ou plus, et note-les.`, { btn: "Créer mon compte", error });
+    L.install = field("Code d'installation (donné par le serveur)", { type: "text", placeholder: "XXXX-XXXX-XXXX-XXXX" });
     L.name = field("Ton pseudo", { type: "text", maxLength: 24 });
     L.codes = [1, 2, 3].map(n => field(`Code du passage ${n}`, { type: "text" }));
     const ck = h("label", "check", null, $("login-fields"));
@@ -303,15 +185,13 @@
     focusFirst();
   }
   function askPassage(step, ticket, error) {
-    L.step = step; L.ticket = ticket;
-    screen("passage", `Passage ${step} sur 3`, step === 1 ? "Entre ton premier code." : step === 2 ? "Bien. Maintenant, le deuxième." : "Dernier code.",
-      { btn: step === 3 ? "Entrer" : "Continuer", step, error });
+    L.ticket = ticket; L.step = step;
+    screen("passage", `Passage ${step} sur 3`, ["Entre ton premier code.", "Bien. Maintenant, le deuxième.", "Dernier code."][step - 1], { btn: step === 3 ? "Entrer" : "Continuer", step, error });
     L.codes = [field(`Code ${step}`)];
     focusFirst();
   }
   function askReturn(error) {
-    screen("return", "Te revoilà", "Cet appareil est connu : ton premier code suffit.", { btn: "Entrer", error,
-      other: ["Oublier cet appareil", () => { keep({ appareil: "" }); start(); }] });
+    screen("return", "Te revoilà", "Cet appareil est connu : ton premier code suffit.", { btn: "Entrer", error, other: ["Oublier cet appareil", () => { keep({ appareil: "" }); start(); }] });
     L.codes = [field("Code 1")];
     focusFirst();
   }
@@ -325,62 +205,47 @@
   }
   $("login-form").addEventListener("submit", async ev => {
     ev.preventDefault();
-    const err = $("login-error"), b = $("login-btn");
+    const err = $("login-error"), b = $("login-btn"), codes = (L.codes || []).map(i => i.value.trim());
     if (b.hidden || b.disabled) return;
     err.textContent = "";
-    if (L.mode === "prepare") { b.disabled = true; await preview(); b.disabled = false; return; }
-    const codes = (L.codes || []).map(i => i.value.trim());
-    if (L.mode === "ouvrir") {
-      if (!L.name.value.trim() || codes.some(c => !c)) { err.textContent = "Remplis ton pseudo et tes 3 codes."; return; }
-      b.disabled = true; b.textContent = "Vérification…";
-      try { await ouvrirAvecCodes(L.name.value, codes); await preview(); }
-      catch (e) { err.textContent = e.message; }
-      finally { b.disabled = false; if (L.mode === "ouvrir") b.textContent = "Se connecter"; }
-      return;
-    }
     if (L.mode === "create") {
-      if (codes.some(c => c.length < L.min)) { err.textContent = `Chaque code doit avoir ${L.min} caractères ou plus.`; return; }
-      if (new Set(codes.map(c => c.toLowerCase())).size < 3) { err.textContent = "Les 3 codes doivent être différents."; return; }
-      if (!L.noted.checked) { err.textContent = "Note tes 3 codes, puis coche la case : personne ne pourra te les redonner."; return; }
+      const faux = !L.install.value.trim() ? "Entre le code d'installation donné par le serveur." : !L.name.value.trim() ? "Choisis un pseudo."
+        : codes.some(c => c.length < L.min) ? `Chaque code doit avoir ${L.min} caractères ou plus.` : new Set(codes.map(c => c.toLowerCase())).size < 3 ? "Les 3 codes doivent être différents."
+        : !L.noted.checked ? "Note tes 3 codes, puis coche la case : personne ne pourra te les redonner." : "";
+      if (faux) { err.textContent = faux; return; }
     } else if (!codes[0]) return;
     b.disabled = true;
     try {
       if (L.mode === "create") {
-        opened(await api("/auth/creer", "POST", { nom: L.name.value.trim(), codes, appareil: deviceName() }, true));
+        opened(await api("/auth/creer", "POST", { code_installation: L.install.value, nom: L.name.value.trim(), codes, appareil: deviceName() }, true));
         toast("Ton compte unique est créé");
-      } else if (L.mode === "return") {
-        opened(await api("/auth/reprise", "POST", { appareil: stored().appareil, code: codes[0] }, true));
-      } else {
-        const j = await api("/auth/passage", "POST", { etape: L.step, code: codes[0], ticket: L.ticket, appareil: deviceName() }, true);
+      } else if (L.mode === "return") opened(await api("/auth/reprise", "POST", { appareil: stored().appareil, code: codes[0] }, true));
+      else {
+        const j = await api("/auth/passage", "POST", { code: codes[0], ticket: L.ticket || undefined, appareil: deviceName() }, true);
         if (j.session) opened(j); else askPassage(j.etape, j.ticket);
       }
     } catch (e) {
       const why = e.body && e.body.error;
-      if (why === "inconnu") { keep({ appareil: "" }); askPassage(1, "", e.message); }
-      else if (why === "recommence" || (why === "code" && L.mode === "passage" && L.step > 1)) askPassage(1, "", e.message);
-      else if (why === "existe" || why === "ferme" || why === "maison") start(e.message);
+      if (e.status === 410) { keep({ appareil: "" }); askPassage(1, "", e.message); }
+      else if (why === "ticket" || (why === "code" && L.mode === "passage" && L.step > 1)) askPassage(1, "", e.message);
+      else if (e.status === 409) start(e.message);
       else { err.textContent = e.message; if (L.mode !== "create" && L.codes) { L.codes[0].value = ""; focusFirst(); } }
-    } finally {
-      b.disabled = false;
-    }
+    } finally { b.disabled = false; }
   });
   $("f-url-ok").addEventListener("click", () => {
     const url = $("f-url").value.trim().replace(/\/+$/, "");
-    if (!/^https:\/\/[^\s/]+(\/.*)?$/.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url)) {
-      $("login-error").textContent = "L'adresse doit commencer par https://";
-      return;
-    }
+    if (!/^https:\/\/[^\s/]+$/.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url)) { $("login-error").textContent = "L'adresse doit commencer par https://"; return; }
     keep(url === stored().url ? { url } : { url, appareil: "" });      // un autre serveur ne reçoit pas le jeton de celui-ci
     $("login-url").open = false;
     start();
   });
-
-  function lock(msg) {
-    if (S.token) api("/auth/quitter", "POST", {}, true).catch(() => { /* la session s'éteint aussi toute seule */ });
+  function lock(msg, oublier) {
+    if (S.token) api("/auth/quitter", "POST", { oublier: !!oublier }, true).catch(() => { /* la session s'éteint aussi toute seule */ });
+    if (oublier) keep({ appareil: "" });
     S.token = "";
     keepSession();
     S.timers.forEach(clearInterval);
-    S.timers = [];
+    S.timers = []; S.accueil = null; S.events = [];
     closeSheet();
     $("main").textContent = "";
     start(msg);
@@ -388,1335 +253,521 @@
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { S.hiddenAt = Date.now(); return; }
     if (S.token && S.hiddenAt && Date.now() - S.hiddenAt > ABSENCE) lock("Verrouillé après 10 minutes d'absence.");
-    else if (S.token) refreshCurrent(true);
+    else if (S.token) { chargeAccueil(); suivre(); }
   });
 
   // ------------------------------------------------------------------ thème
-  function applyTheme(t) {
-    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-    else delete document.documentElement.dataset.theme;
-  }
+  function applyTheme(t) { if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
   applyTheme(localStorage.getItem(THEME));
   $("btn-theme").addEventListener("click", () => {
-    const cur = document.documentElement.dataset.theme ||
-      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-    const next = cur === "dark" ? "light" : "dark";
+    const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"), next = cur === "dark" ? "light" : "dark";
     localStorage.setItem(THEME, next);
     applyTheme(next);
     render();
   });
 
   // ------------------------------------------------------------------ navigation
-  const TITLES = { home: "Accueil", stats: "Statistiques", live: "En direct", models: "Modèles", accounts: "Comptes", manage: "Gestion" };
-  document.querySelectorAll(".nav button").forEach(b => b.addEventListener("click", () => {
-    S.page = b.dataset.page;
-    if (S.page === "live") { S.unseenLive = 0; updateBadges(); }
-    render();
-    window.scrollTo(0, 0);
-  }));
-  function setOnline(ok, text, tone) {
-    $("srv-dot").className = "dot " + (ok ? (tone || "") : "bad");
-    $("srv-text").textContent = text;
+  const PAGES = { accueil: ["Accueil", pageAccueil], depenses: ["Dépenses", pageDepenses], limites: ["Limites", pageLimites], direct: ["En direct", pageDirect], comptes: ["Comptes", pageComptes], gestion: ["Gestion", pageGestion] };
+  function aller(p, sous) { S.page = p; if (sous) S.gestion = sous; if (p === "direct") S.unseen = 0; badges(); render(); window.scrollTo(0, 0); }
+  document.querySelectorAll(".nav button").forEach(b => b.addEventListener("click", () => aller(b.dataset.page)));
+  function setOnline(ok, text, tone) { $("srv-dot").className = "dot " + (ok ? (tone || "") : "bad"); $("srv-text").textContent = text; }
+  function badges() {
+    const a = S.aTraiter, n = a ? a.signalements + a.messages : 0;
+    $("badge-live").hidden = !S.unseen || S.page === "direct";
+    $("badge-live").textContent = S.unseen > 99 ? "99+" : S.unseen;
+    $("badge-manage").hidden = !n;
+    $("badge-manage").textContent = n;
   }
-  function updateBadges() {
-    const bl = $("badge-live");
-    bl.hidden = !S.unseenLive || S.page === "live";
-    bl.textContent = S.unseenLive > 99 ? "99+" : S.unseenLive;
-    const ov = S.overview;
-    const n = ov ? ov.reports_open : 0;
-    const bm = $("badge-manage");
-    bm.hidden = !n;
-    bm.textContent = n;
-    const inst = S.ias ? S.ias.ias.filter(busyIa).length : 0;
-    $("badge-models").hidden = !inst;
-    $("badge-models").textContent = inst;
-  }
-
   function startApp() {
     $("login").hidden = true;
     $("app").hidden = false;
-    S.events = []; S.lastId = 0;
+    S.events = []; S.lastId = 0; S.unseen = 0;
     S.timers.forEach(clearInterval);
-    S.timers = [
-      setInterval(pollEvents, 4000),
-      setInterval(() => { if (!document.hidden) loadOverview(); }, 10000),
-      setInterval(() => {                                      // pendant une installation ou une mesure
-        if (!document.hidden && S.ias && S.ias.ias.some(i => busyIa(i) || i.mesure_en_cours)) loadIas();
-      }, 3000),
-    ];
-    loadIas();
-    pollEvents();
-    loadOverview().then(render);
+    S.timers = [setInterval(() => { if (!document.hidden) suivre(); }, 5000), setInterval(() => { if (!document.hidden) chargeAccueil(); }, 15000)];
+    suivre();
+    chargeAccueil();
     render();
   }
-
-  async function loadOverview() {
+  async function chargeAccueil() {
     try {
-      S.overview = await api("/overview");
-      const o = S.overview;
-      if (o.maintenance) setOnline(true, "Maintenance", "warn");
-      else if (o.breaker.remaining_s > 0) setOnline(true, o.breaker.reason === "memory" ? "Pause mémoire" : "Pause anti-spam", "warn");
-      else setOnline(true, "En ligne");
-      updateBadges();
-      if (S.page === "home") renderHome(true);
-    } catch (e) { /* affiché par setOnline */ }
+      const o = S.accueil = await api("/overview");
+      S.aTraiter = o.a_traiter;
+      setOnline(true, o.argent.arret ? "Budget atteint" : o.argent.economie ? "Économie" : "En ligne", o.argent.arret ? "bad" : o.argent.economie ? "warn" : "");
+      badges();
+      if (S.page === "accueil" && !document.querySelector(".tip:not([hidden])")) pageAccueil();
+    } catch (e) { if (S.token && S.page === "accueil" && !S.accueil) rate(page(), e); }
   }
-
-  function refreshCurrent(soft) { loadOverview(); if (S.page !== "home") render(soft); }
-
-  function render(soft) {
-    document.querySelectorAll(".nav button").forEach(b =>
-      b.setAttribute("aria-current", b.dataset.page === S.page ? "page" : "false"));
-    $("page-title").textContent = TITLES[S.page];
-    S.renderGen++;
-    ({ home: renderHome, stats: renderStats, live: renderLive, models: renderModelsPage, accounts: renderAccounts, manage: renderManage })[S.page](soft);
+  function render() {
+    document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", b.dataset.page === S.page ? "page" : "false"));
+    $("page-title").textContent = PAGES[S.page][0];
+    PAGES[S.page][1]();
   }
-  function page() {
-    const main = $("main");
-    main.textContent = "";
-    return h("div", "page", null, main);
+  function page() { S.gen++; const main = $("main"); main.textContent = ""; return h("div", "page", null, main); }
+  // Charge une page : si on a changé d'onglet entre-temps, la réponse est oubliée
+  async function charge(path, dessine) {
+    const p = page(), gen = S.gen;
+    h("div", "empty", "Chargement…", p);
+    try { const j = await api(path); if (gen !== S.gen) return; p.textContent = ""; dessine(p, j); }
+    catch (e) { if (gen === S.gen && S.token) { p.textContent = ""; rate(p, e); } }
   }
+  function rate(p, e) { const c = h("div", "empty", e.message, p); h("br", null, null, c); btn("Réessayer", "sm", render, c); }
   function card(parent, title, sub) {
     const c = h("section", "card", null, parent);
-    if (title) {
-      const head = h("div", "card-head", null, c);
-      const d = h("div", null, null, head);
-      h("h3", null, title, d);
-      if (sub) h("p", null, sub, d);
-      c.head = head;
-    }
+    if (title) { const head = h("div", "card-head", null, c), d = h("div", null, null, head); h("h3", null, title, d); if (sub) h("p", null, sub, d); c.head = head; }
     return c;
   }
-  function empty(parent, text) { return h("div", "empty", text, parent); }
-  function failed(parent, e) { return h("div", "empty", "Erreur : " + e.message, parent); }
-
-  // ------------------------------------------------------------------ événements
-  const EV = {
-    account_created: ["Nouveau compte", "good", "acc", "M12 5v14M5 12h14"],
-    account_updated: ["Compte modifié", "", "acc", "M4 20h4L19 9l-4-4L4 16z"],
-    account_deleted: ["Compte supprimé", "bad", "acc", "M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"],
-    annonce: ["Annonce publiée", "", "ann", "M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM16 8a5 5 0 0 1 0 8"],
-    annonce_view: ["A vu l'annonce", "", "ann", "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"],
-    report: ["Signalement", "warn", "mod", "M4 21V4h12l-2 4 2 4H4"],
-    ban: ["Bannissement", "bad", "mod", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8"],
-    unban: ["Ban levé", "good", "mod", "M20 6L9 17l-5-5"],
-    auto_ban: ["Ban automatique", "bad", "sec", "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 9l6 6M15 9l-6 6"],
-    ban_chat: ["Chat de ban", "warn", "mod", "M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"],
-    warning: ["Avertissement", "warn", "mod", "M12 3l10 18H2zM12 10v4M12 17v.5"],
-    like: ["J'aime", "good", "oth", "M7 10v11H3V10zM7 10l4-7a2 2 0 0 1 3 2l-1 5h6a2 2 0 0 1 2 2.3l-1.4 7A2 2 0 0 1 17.6 21H7"],
-    breaker: ["Disjoncteur", "bad", "sec", "M13 2L4 14h7l-1 8 9-12h-7z"],
-    memory_trip: ["Mémoire dépassée", "bad", "sec", "M6 4h12v16H6zM9 8h6M9 12h6M9 16h6"],
-    admin_login: ["Connexion au site", "", "sec", "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z"],
-    admin_account: ["Compte unique", "warn", "sec", "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"],
-    ia_route: ["Route d'IA", "good", "ia", "M12 5v14M5 12h14"],
-    model_speed: ["Vitesse mesurée", "good", "ia", "M12 20a8 8 0 1 1 8-8M12 12l5-5"],
-    admin_login_failed: ["Connexion admin refusée", "bad", "sec", "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z"],
-    model_loaded: ["IA réveillée", "", "ia", "M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"],
-    model_unloaded: ["IA en veille", "", "ia", "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"],
-    model_crash: ["IA arrêtée", "bad", "ia", "M12 3l10 18H2zM12 10v4M12 17v.5"],
-    model_error: ["Erreur d'IA", "bad", "ia", "M12 3l10 18H2zM12 10v4M12 17v.5"],
-    model_download: ["Téléchargement", "", "ia", "M12 3v12M7 10l5 5 5-5M4 21h16"],
-    model_ready: ["IA installée", "good", "ia", "M20 6L9 17l-5-5"],
-    prompt: ["Prompt modifié", "", "oth", "M4 20h4L19 9l-4-4L4 16z"],
-    maintenance: ["Maintenance", "warn", "oth", "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"],
-    server_start: ["Serveur démarré", "good", "oth", "M5 12l5 5L20 7"],
-  };
-  const NOTIFY = new Set(["account_created", "account_deleted", "report", "ban_chat", "auto_ban", "breaker", "memory_trip",
-    "admin_login_failed", "admin_login", "admin_account", "model_crash", "model_error", "model_ready"]);
-  const GROUPS = [["all", "Tout"], ["acc", "Comptes"], ["ann", "Annonces"], ["mod", "Modération"], ["sec", "Sécurité"],
-    ["ia", "IA"], ["oth", "Autres"]];
-  function evMeta(e) { return EV[e.type] || [e.type, "", "oth", "M12 8v4M12 16v.5M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"]; }
-  function evRow(e, parent, isNew) {
-    const [label, tone, , icon] = evMeta(e);
-    const row = h("div", "ev" + (isNew ? " new" : ""), null, parent);
-    const ic = h("div", "ev-icon " + (tone ? "tone-" + tone : ""), null, row);
-    svgIcon(icon, ic);
-    const body = h("div", "main", null, row);
-    let what = e.text || "";
-    let who = e.pseudo || "";
-    if (who && what.toLowerCase().startsWith(who.toLowerCase() + " ")) {
-      what = what.slice(who.length + 1);
-      what = what.charAt(0).toUpperCase() + what.slice(1);
-    }
-    if (who) {
-      const w = h("div", null, null, body);
-      h("span", "muted small", "Pseudo ", w);
-      h("span", "who", who, w);
-    } else {
-      h("div", "who", label, body);
-    }
-    h("div", "what", what, body);
-    h("div", "when", (who ? label + " · " : "") + ago(e.ts), body);
-    if (e.account_id) {
-      row.classList.add("click");
-      row.style.cursor = "pointer";
-      row.addEventListener("click", () => openAccount(e.account_id));
-    }
-    return row;
+  const vide = (parent, text) => h("div", "empty", text, parent);
+  function tuiles(parent, L2) { const t = h("div", "tiles", null, parent); L2.forEach(([a, b, c]) => { const x = h("div", "tile", null, t); h("div", "label", a, x); h("div", "value", b, x); if (c) h("div", "sub", c, x); }); }
+  function jauge(parent, fait, max, gauche, droite) {
+    const m = h("div", "meter", null, parent), t = h("div", "meter-track", null, m), p = pct(fait, max), f = h("div", "meter-fill" + (p >= 100 ? " bad" : p >= 80 ? " warn" : ""), null, t), l = h("div", "meter-legend", null, m);
+    t.setAttribute("role", "img"); t.setAttribute("aria-label", `${gauche}, ${p} %`);
+    f.style.width = p + "%";
+    h("span", null, gauche, l); h("span", null, droite || p + " %", l);
   }
-  async function pollEvents() {
-    if (!S.token || document.hidden && S.lastId && !("Notification" in window)) return;
-    try {
-      const j = await api(`/events?after_id=${S.lastId}&limit=100`);
-      const fresh = j.events;
-      if (!fresh.length) return;
-      const first = S.lastId === 0;
-      S.lastId = Math.max(S.lastId, ...fresh.map(e => e.id));
-      S.events = fresh.concat(S.events).slice(0, 400);
-      if (!first) {
-        if (S.page !== "live") S.unseenLive += fresh.length;
-        updateBadges();
-        notify(fresh.filter(e => NOTIFY.has(e.type)));
-        if (S.page === "live") renderLiveList(fresh.map(e => e.id));
-        if (S.page === "home") renderHomeEvents();
-      }
-    } catch (e) { /* réessai au prochain tour */ }
+  function bandeau(parent, ton, titre, texte, icone, clic) {
+    const b = h("div", "banner " + ton, null, parent), i = svgIcon(icone, b), d = h("div", null, null, b);
+    i.setAttribute("class", "icon");
+    h("span", null, titre, d); h("small", null, texte, d);
+    if (clic) { b.style.cursor = "pointer"; b.addEventListener("click", clic); }
   }
-  function notify(list) {
-    if (!list.length) return;
-    if (navigator.vibrate) { try { navigator.vibrate(120); } catch (e) { /* rien */ } }
-    if (!("Notification" in window) || Notification.permission !== "granted" || !document.hidden) return;
-    list.slice(0, 3).forEach(e => {
-      try { new Notification("NEXO · " + evMeta(e)[0], { body: e.text, tag: "nexo-" + e.id }); } catch (err) { /* rien */ }
+  const ALERTE = "M12 3l10 18H2zM12 10v5M12 18v.5", RONDOK = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.5l3 3 5-6";
+  function seg(parent, items, current, onPick, cls) {
+    const s = h("div", cls || "seg", null, parent), puce = !!cls;
+    items.forEach(([key, label]) => {
+      const b = h("button", puce ? "chip" : null, label, s);
+      b.type = "button";
+      b.setAttribute(puce ? "aria-pressed" : "aria-selected", key === current ? "true" : "false");
+      if (!puce) b.setAttribute("role", "tab");
+      b.addEventListener("click", () => onPick(key));
     });
+    if (!puce) s.setAttribute("role", "tablist");
+    return s;
+  }
+  const chips = (p, items, cur, pick) => seg(p, items, cur, pick, "chips");
+  function table(parent, tetes, lignes) {
+    const w = h("div", "scroll-x", null, parent), t = h("table", "dtable", null, w), hr = h("tr", null, null, h("thead", null, null, t)), tb = h("tbody", null, null, t);
+    tetes.forEach(x => h("th", null, x, hr));
+    lignes.forEach(l => { const tr = h("tr", null, null, tb); l.forEach(c => h("td", null, c, tr)); });
   }
 
   // ------------------------------------------------------------------ ACCUEIL
-  function renderHome(soft) {
-    const o = S.overview;
-    if (soft && S.page !== "home") return;
-    const p = page();
-    if (!o) { empty(p, "Chargement…"); return; }
-    // bandeau d'état
-    const ban = h("div", "banner", null, p);
-    let tone = "ok", icon = "M20 6L9 17l-5-5", title = "Serveur en ligne", sub = `NEXO ${o.version} · allumé depuis ${duration(o.uptime_s)}`;
-    if (o.maintenance) { tone = "warn"; icon = "M12 3l10 18H2zM12 10v4M12 17v.5"; title = "Maintenance en cours"; sub = "Le site reçoit « NEXO est en maintenance »."; }
-    else if (o.breaker.remaining_s > 0) {
-      tone = "bad"; icon = "M13 2L4 14h7l-1 8 9-12h-7z";
-      title = o.breaker.reason === "memory" ? "Pause : mémoire des IA dépassée" : "Pause : trop de requêtes";
-      sub = `Reprise dans ${Math.ceil(o.breaker.remaining_s)} s`;
-    }
-    ban.classList.add(tone);
-    svgIcon(icon, ban).setAttribute("class", "icon");
-    const bt = h("div", null, title, ban);
-    h("small", null, sub, bt);
-
-    // chiffres
-    const hero = card(p, "Requêtes aujourd'hui");
-    h("div", "hero", nf.format(o.requests.today), hero);
-    h("div", "muted small", `${nf.format(o.requests.month)} ce mois-ci · ${nf.format(o.requests.total)} au total` +
-      (o.requests.errors_today ? ` · ${o.requests.errors_today} en erreur aujourd'hui` : ""), hero);
-    const tiles = h("div", "tiles", null, p);
-    const tile = (label, value, sub2, onClick) => {
-      const t = h("div", "tile", null, tiles);
-      h("div", "label", label, t);
-      h("div", "value", value, t);
-      if (sub2) h("div", "sub", sub2, t);
-      if (onClick) { t.style.cursor = "pointer"; t.addEventListener("click", onClick); }
-    };
-    tile("Comptes", nf.format(o.accounts.total), `+${o.accounts.today} aujourd'hui`, () => navTo("accounts"));
-    tile("Actifs aujourd'hui", nf.format(o.accounts.active_today), `${nf.format(o.accounts.devices)} appareils connus`);
-    tile("Signalements", nf.format(o.reports_open), "à traiter", () => navTo("manage", "mod"));
-    tile("Bans actifs", nf.format(o.bans_active), `${nf.format(o.likes)} j'aime reçus`, () => navTo("manage", "mod"));
-
-    // mémoire
-    const s = o.system || {};
-    const budget = 6656;
-    const mem = card(p, "Mémoire des IA", "Limite : 6,5 Go. Au-delà, tout est coupé 1 minute.");
-    const ai = s.ai_used || 0;
-    const pct = Math.min(100, (ai / budget) * 100);
-    const meter = h("div", "meter", null, mem);
-    const tr = h("div", "meter-track", null, meter);
-    tr.setAttribute("role", "meter");
-    tr.setAttribute("aria-valuemin", "0"); tr.setAttribute("aria-valuemax", String(budget)); tr.setAttribute("aria-valuenow", String(ai));
-    tr.setAttribute("aria-label", "Mémoire utilisée par les IA");
-    const fill = h("div", "meter-fill" + (pct > 90 ? " bad" : pct > 70 ? " warn" : ""), null, tr);
-    fill.style.width = pct.toFixed(1) + "%";
-    const lg = h("div", "meter-legend", null, meter);
-    h("span", null, `${go(ai)} utilisés par les IA`, lg);
-    h("span", null, `${Math.round(pct)} %`, lg);
-    const kv = h("dl", "kv", null, mem);
-    const add = (k, v) => { h("dt", null, k, kv); h("dd", null, v, kv); };
-    if (s.mem_total) add("RAM du Jetson", `${go(s.mem_used)} / ${go(s.mem_total)}`);
-    if (s.cpu != null) add("Processeur", `${Math.round(s.cpu)} %`);
-    if (s.gpu != null) add("GPU", `${Math.round(s.gpu)} %`);
-    if (s.temp_cpu != null) add("Température", `${Math.round(s.temp_cpu)} °C` + (s.temp_gpu != null ? ` (GPU ${Math.round(s.temp_gpu)} °C)` : ""));
-
-    if (o.disque) {
-      const dc = card(p, "Stockage du Jetson", `${goDisk(o.disque.libre_mo)} libres sur ${goDisk(o.disque.total_mo)}`);
-      diskBar(dc, o.disque);
-      const b = btn("Modèles", "sm ghost", () => navTo("models"), dc.head); b.style.marginLeft = "auto";
-    }
-
-    // IA
-    const mc = card(p, "Les IA", "Elles s'éteignent seules quand personne ne les utilise.");
-    renderModels(mc, o.models);
-
-    // derniers événements
-    const ec = card(p, "Dernières activités");
-    const all = btn("Tout voir", "sm ghost", () => navTo("live"), ec.head);
-    all.style.marginLeft = "auto";
-    h("div", "list", null, ec).id = "home-events";
-    renderHomeEvents();
-  }
-  function renderHomeEvents() {
-    const box = $("home-events");
-    if (!box) return;
-    box.textContent = "";
-    const list = S.events.slice(0, 6);
-    if (!list.length) empty(box, "Rien pour l'instant.");
-    list.forEach(e => evRow(e, box));
-  }
-  function navTo(pageName, sub) {
-    S.page = pageName;
-    if (sub) S.sub[pageName] = sub;
-    if (pageName === "live") { S.unseenLive = 0; updateBadges(); }
-    render();
-    window.scrollTo(0, 0);
-  }
-
-  function modelState(m) {
-    const d = m.download || {};
-    if (!m.enabled) return ["Désactivée", "off"];
-    if (d.state && d.state !== "ready") {
-      if (d.state === "error") return ["Erreur d'installation", "bad"];
-      return [`Installation ${Math.round(d.pct || 0)} %`, "warn"];
-    }
-    if (m.in_use) return ["Au travail", ""];
-    if (m.loaded) return ["Réveillée", ""];
-    return ["En veille", "off"];
-  }
-  function renderModels(parent, models) {
-    const list = h("div", "list", null, parent);
-    Object.keys(models || {}).forEach(k => {
-      const m = models[k];
-      const row = h("div", "model", null, list);
-      const sw = h("div", "swatch", null, row);
-      sw.style.background = `var(${colorOf(k)})`;
-      const main = h("div", "main", null, row);
-      h("div", "title", `${m.name} · ${m.params}`, main);
-      const [label, tone] = modelState(m);
-      const info = [];
-      if (m.loaded) info.push(`${nf.format(m.rss_mb)} Mo`);
-      if (m.loaded && m.idle_s != null && !m.in_use) info.push(`veille dans ${duration(Math.max(0, m.sleep_after_s - m.idle_s))}`);
-      if (m.waiting) info.push(`${m.waiting} en attente`);
-      h("div", "desc", info.join(" · ") || (m.loaded ? "" : "0 Mo · se réveille à la première demande"), main);
-      const d = m.download || {};
-      if (d.state && d.state !== "ready" && d.state !== "error") {
-        const pr = h("div", "progress", null, main);
-        h("div", null, null, pr).style.width = (d.pct || 0) + "%";
-      }
-      const st = h("span", "state", null, row);
-      const dot = h("span", "dot " + tone, null, st);
-      dot.style.display = "inline-block"; dot.style.marginRight = "6px";
-      st.appendChild(document.createTextNode(label));
-    });
-  }
-
-  // ------------------------------------------------------------------ STATS
-  function seg(parent, items, current, onPick) {
-    const s = h("div", "seg", null, parent);
-    s.setAttribute("role", "tablist");
-    items.forEach(([key, label]) => {
-      const b = h("button", null, label, s);
-      b.type = "button";
-      b.setAttribute("role", "tab");
-      b.setAttribute("aria-selected", key === current ? "true" : "false");
-      b.addEventListener("click", () => onPick(key));
-    });
-    return s;
-  }
-  function chips(parent, items, current, onPick) {
-    const c = h("div", "chips", null, parent);
-    items.forEach(([key, label]) => {
-      const b = h("button", "chip", label, c);
-      b.type = "button";
-      b.setAttribute("aria-pressed", key === current ? "true" : "false");
-      b.addEventListener("click", () => onPick(key));
-      if (key === current) c.now = b;
-    });
-    if (c.now) c.scrollLeft = c.now.offsetLeft - c.offsetLeft - 40;        // la case choisie reste visible sur téléphone
+  function argentCarte(p, a) {
+    const c = card(p), g = h("div", "two", null, c);
+    const un = h("div", null, null, g), deux = h("div", null, null, g);
+    h("div", "muted small", "Dépensé aujourd'hui", un); h("div", "hero", gros(a.jour), un);
+    jauge(un, a.jour, a.plafond_jour, `Budget du jour : ${gros(a.plafond_jour)}`);
+    h("div", "muted small", "Dépensé ce mois-ci", deux); h("div", "hero", gros(a.mois), deux);
+    jauge(deux, a.mois, a.plafond_mois, `Budget du mois : ${gros(a.plafond_mois)}`);
+    h("p", "note", `À ce rythme, le mois finira vers ${gros(a.prevision_mois)}.`, c);
     return c;
   }
-  function renderStats() {
-    const p = page();
-    seg(p, [["req", "Requêtes"], ["sys", "Système"]], S.sub.stats, k => { S.sub.stats = k; render(); });
-    if (S.sub.stats === "sys") return renderSystem(p);
-    chips(p, [[7, "7 jours"], [30, "30 jours"], [90, "90 jours"]], S.statsDays, d => { S.statsDays = d; render(); });
-    const gen = S.renderGen;
-    const c1 = card(p, "Requêtes par jour", "Messages envoyés aux IA, par modèle");
-    const b1 = h("div", null, null, c1);
-    empty(b1, "Chargement…");
-    const c2 = card(p, "Requêtes par mois", "12 derniers mois");
-    const b2 = h("div", null, null, c2);
-    const grid = h("div", "grid2", null, p);
-    const c3 = card(grid, "Heures d'activité", "Toutes IA confondues, heure de Paris");
-    const b3 = h("div", null, null, c3);
-    const c4 = card(grid, "Nouveaux comptes par jour");
-    const b4 = h("div", null, null, c4);
-    const c5 = card(p, "Niveaux de réflexion", "Nombre de réponses réussies et temps moyen");
-    const c6 = card(p, "Résultat des requêtes");
-    api(`/stats?days=${S.statsDays}&months=12`).then(st => {
-      if (gen !== S.renderGen) return;
-      const byRole = (src, keys) => Object.keys(ROLES).filter(r => Object.keys(src).some(k => roleOf(k) === r)).map(r => ({
-        name: ROLES[r][0], color: ROLES[r][1],
-        values: keys.map((_, i) => Object.keys(src).reduce((a, k) => a + (roleOf(k) === r ? (src[k][i] || 0) : 0), 0)),
-      }));
-      const series = byRole(st.per_day, st.days);
-      const dayShort = d => { const [, m, dd] = d.split("-"); return `${+dd}/${+m}`; };
-      const dayLong = d => { const [y, m, dd] = d.split("-"); return `${+dd} ${MONTHS_LONG[+m - 1]} ${y}`; };
-      NexoCharts.columns(b1, { labels: st.days, series, fmtLabel: dayShort, fmtLong: dayLong, xTitle: "Jour", title: "Requêtes par jour" });
-      const monthShort = mk => { const [, m] = mk.split("-"); return MONTHS[+m - 1]; };
-      const monthLong = mk => { const [y, m] = mk.split("-"); return `${MONTHS_LONG[+m - 1]} ${y}`; };
-      NexoCharts.columns(b2, { labels: st.months, xTitle: "Mois", title: "Requêtes par mois", fmtLabel: monthShort, fmtLong: monthLong,
-        series: byRole(st.per_month, st.months) });
-      NexoCharts.columns(b3, { labels: st.hours.map((_, i) => i), xTitle: "Heure", title: "Heures d'activité", height: 170,
-        fmtLabel: v => v + " h", fmtLong: v => `${v} h – ${v + 1} h`,
-        series: [{ name: "Requêtes", color: "--s1", values: st.hours }] });
-      NexoCharts.columns(b4, { labels: st.days, xTitle: "Jour", title: "Nouveaux comptes", height: 170, fmtLabel: dayShort, fmtLong: dayLong,
-        series: [{ name: "Comptes", color: "--s1", values: st.accounts_per_day }] });
-      // niveaux de réflexion : tableau
-      const t = h("table", "dtable", null, c5);
-      const hr = h("tr", null, null, h("thead", null, null, t));
-      ["IA", "Niveau", "Réponses", "Temps moyen"].forEach(x => h("th", null, x, hr));
-      const tb = h("tbody", null, null, t);
-      const order = { faible: 0, moyen: 1, eleve: 2 };
-      st.by_effort.sort((a, b) => (a.model > b.model ? 1 : a.model < b.model ? -1 : order[a.effort] - order[b.effort]));
-      if (!st.by_effort.length) { const r = h("tr", null, null, tb); const td = h("td", null, "Aucune donnée", r); td.colSpan = 4; }
-      st.by_effort.forEach(r => {
-        const row = h("tr", null, null, tb);
-        h("td", null, nameOf(r.model), row);
-        h("td", null, EFFORT[r.effort] || r.effort, row);
-        h("td", null, nf.format(r.n), row);
-        h("td", null, r.ms ? (r.ms / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " s" : "—", row);
-      });
-      const STATUS = { ok: "Réussies", error: "Erreurs", timeout: "Trop longues", unavailable: "IA indisponible", cancelled: "Annulées", refused: "Refusées (contenu)" };
-      const t2 = h("table", "dtable", null, c6);
-      const hr2 = h("tr", null, null, h("thead", null, null, t2));
-      ["Résultat", "Nombre"].forEach(x => h("th", null, x, hr2));
-      const tb2 = h("tbody", null, null, t2);
-      if (!st.status.length) { const r = h("tr", null, null, tb2); const td = h("td", null, "Aucune donnée", r); td.colSpan = 2; }
-      st.status.sort((a, b) => b.n - a.n).forEach(r => {
-        const row = h("tr", null, null, tb2);
-        h("td", null, STATUS[r.status] || r.status, row);
-        h("td", null, nf.format(r.n), row);
-      });
-    }).catch(e => { if (gen === S.renderGen) { b1.textContent = ""; failed(b1, e); } });
-  }
-
-  function renderSystem(p) {
-    chips(p, [[60, "1 heure"], [360, "6 heures"], [1440, "24 heures"], [10080, "7 jours"]], S.sysMinutes, m => { S.sysMinutes = m; render(); });
-    const gen = S.renderGen;
-    const c1 = card(p, "RAM partagée du Jetson", "Mémoire utilisée par tout le Jetson et par les IA seules (Go)");
-    const b1 = h("div", null, null, c1);
-    empty(b1, "Chargement…");
-    const c2 = card(p, "Processeur et GPU", "Utilisation en %");
-    const b2 = h("div", null, null, c2);
-    const c3 = card(p, "Températures", "°C");
-    const b3 = h("div", null, null, c3);
-    api(`/system?minutes=${S.sysMinutes}`).then(sy => {
-      if (gen !== S.renderGen) return;
-      const rows = sy.rows;
-      const xs = rows.map(r => r.ts);
-      const long = S.sysMinutes > 1440;
-      const fmtX = t => { const d = new Date(t); return long ? `${d.getDate()}/${d.getMonth() + 1}` : hm(t); };
-      const fmtLong = t => dateLong(t);
-      const gb = v => v == null ? null : Math.round((v / 1024) * 100) / 100;
-      const total = rows.length ? gb(rows[rows.length - 1].mem_total) : 8;
-      NexoCharts.lines(b1, { xs, fmtX, fmtLong, title: "RAM partagée", yMax: total, xTitle: "Heure",
-        fmtY: v => v.toLocaleString("fr-FR") + " Go", fmtV: v => v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " Go",
-        ref: { value: sy.budget_mb / 1024, label: "Limite IA 6,5 Go" },
-        series: [{ name: "Jetson (total utilisé)", color: "--s1", values: rows.map(r => gb(r.mem_used)) },
-                 { name: "IA", color: "--s2", values: rows.map(r => gb(r.ai_used)) }] });
-      const hasGpu = rows.some(r => r.gpu != null);
-      NexoCharts.lines(b2, { xs, fmtX, fmtLong, title: "Processeur et GPU", yMax: 100, xTitle: "Heure",
-        fmtY: v => v + " %", fmtV: v => Math.round(v) + " %",
-        series: [{ name: "Processeur", color: "--s1", values: rows.map(r => r.cpu) }].concat(
-          hasGpu ? [{ name: "GPU", color: "--s2", values: rows.map(r => r.gpu) }] : []) });
-      const hasT = rows.some(r => r.temp_cpu != null || r.temp_gpu != null);
-      if (!hasT) { empty(b3, "Pas de capteur de température sur cette machine (il y en a sur le Jetson)."); return; }
-      NexoCharts.lines(b3, { xs, fmtX, fmtLong, title: "Températures", yMax: 60, xTitle: "Heure",
-        fmtY: v => v + " °C", fmtV: v => Math.round(v) + " °C",
-        series: [{ name: "Processeur", color: "--s1", values: rows.map(r => r.temp_cpu) },
-                 { name: "GPU", color: "--s2", values: rows.map(r => r.temp_gpu) }] });
-    }).catch(e => { if (gen === S.renderGen) { b1.textContent = ""; failed(b1, e); } });
-  }
-
-  // ------------------------------------------------------------------ DIRECT
-  function renderLive() {
-    const p = page();
-    chips(p, GROUPS, S.liveFilter, k => { S.liveFilter = k; render(); });
-    if ("Notification" in window && Notification.permission === "default") {
-      const nc = h("div", "banner", null, p);
-      svgIcon("M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4", nc).setAttribute("class", "icon");
-      const t = h("div", null, "Notifications", nc);
-      t.style.flex = "1";
-      h("small", null, "Reçois une alerte pour les comptes, signalements et incidents.", t);
-      btn("Activer", "sm primary", () => Notification.requestPermission().then(() => render()), nc);
-    }
-    const c = card(p);
-    const list = h("div", "list", null, c);
-    list.id = "live-list";
-    const more = btn("Voir plus ancien", "full", loadOlder, c);
-    more.id = "live-more";
-    renderLiveList();
-  }
-  function filtered() { return S.events.filter(e => S.liveFilter === "all" || evMeta(e)[2] === S.liveFilter); }
-  function renderLiveList(newIds) {
-    const list = $("live-list");
-    if (!list) return;
-    const fresh = new Set(newIds || []);
-    list.textContent = "";
-    const ev = filtered();
-    if (!ev.length) empty(list, "Aucun événement.");
-    ev.slice(0, 200).forEach(e => evRow(e, list, fresh.has(e.id)));
-  }
-  async function loadOlder() {
-    const oldest = S.events.length ? S.events[S.events.length - 1].id : 0;
-    if (!oldest) return;
-    try {
-      const j = await api(`/events?before_id=${oldest}&limit=100`);
-      if (!j.events.length) { toast("Plus rien avant."); return; }
-      S.events = S.events.concat(j.events).slice(0, 1000);
-      renderLiveList();
-    } catch (e) { toast(e.message); }
-  }
-
-  // ------------------------------------------------------------------ MODÈLES (Hugging Face)
-  const paramsText = m => m >= 1000 ? (m / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Md" : nf.format(Math.round(m)) + " M";
-  function speedText(v, unit) {
-    if (!v) return "";
-    if (unit === "tokens/s") return `${v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} tokens/s`;
-    return v < 90 ? `${v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s` : `${(v / 60).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} min`;
-  }
-  function diskBar(parent, d) {
-    const other = Math.max(0, d.utilise_mo - d.modeles_mo);
-    const meter = h("div", "meter", null, parent);
-    const tr = h("div", "meter-track split", null, meter);
-    tr.setAttribute("role", "img");
-    tr.setAttribute("aria-label", `Modèles ${goDisk(d.modeles_mo)}, autres fichiers ${goDisk(other)}, libre ${goDisk(d.libre_mo)}`);
-    [["seg-models", d.modeles_mo], ["seg-other", other]].forEach(([c, v]) => {
-      if (v > 0) h("div", c, null, tr).style.width = Math.max(1, (v / d.total_mo) * 100).toFixed(1) + "%";
+  function etatIa(i) { return !i.cle ? ["Clé absente", "bad"] : i.pause ? ["En pause", "off"] : i.panne ? ["En panne", "bad"] : ["Marche", ""]; }
+  function pageAccueil() {
+    const p = page(), o = S.accueil;
+    if (!o) { vide(p, "Chargement…"); return; }
+    const a = o.argent, t = o.aujourdhui, y = o.hier, at = o.a_traiter;
+    if (a.arret) bandeau(p, "bad", "Budget atteint : les IA sont arrêtées", "Elles reviennent demain, ou dès que tu montes le budget.", ALERTE, () => aller("limites"));
+    else if (a.economie) bandeau(p, "warn", "Mode économie", `${Math.round(a.prudence * 100)} % du budget du jour est utilisé : tout le monde est en effort Faible.`, ALERTE, () => aller("limites"));
+    o.ias.filter(i => !i.cle || i.panne).forEach(i => bandeau(p, "bad", `${i.nom} ne répond pas`, i.cle ? `${i.nom} est en panne chez son fournisseur. Le serveur réessaie tout seul.` : "Sa clé manque dans le fichier .env du serveur.", ALERTE));
+    if (at.signalements + at.messages) bandeau(p, "warn", "À regarder", [at.signalements && s_(at.signalements, "signalement"), at.messages && `${s_(at.messages, "message")} de personnes suspendues`].filter(Boolean).join(" et "), "M4 21V4h12l-2 4 2 4H4", () => aller("gestion", "mod"));
+    argentCarte(p, a);
+    const hier = (x, f) => `Hier : ${(f || nombre)(x)}`;
+    tuiles(p, [["Demandes", nombre(t.demandes), hier(y.demandes)], ["Personnes", nombre(t.personnes), hier(y.personnes)], ["Images créées", nombre(t.images), hier(y.images)], ["Erreurs", nombre(t.erreurs), hier(y.erreurs)]]);
+    const c1 = card(p, "Demandes par heure", "Aujourd'hui, heure de Paris");
+    NexoCharts.columns(h("div", null, null, c1), { title: "Demandes par heure", xTitle: "Heure", labels: o.heures.map((_, i) => i), series: [{ name: "Demandes", color: "--s1", values: o.heures }], fmtLabel: i => i + " h", fmtLong: i => `${i} h à ${i + 1} h` });
+    const c2 = card(p, "Les IA", "Touche une IA pour la mettre en pause");
+    o.ias.forEach(i => {
+      const r = h("button", "ia", null, c2), sw = h("span", "swatch", null, r), m = h("span", "main", null, r), d = h("span", "side", null, r), [etat, ton] = etatIa(i);
+      r.type = "button"; sw.style.background = iaCoul(i.id);
+      const ti = h("span", "title", i.nom + " ", m), st = h("span", "state", null, ti);
+      h("span", "dot " + ton, null, st).style.cssText = "display:inline-block;margin-right:6px"; st.appendChild(document.createTextNode(etat));
+      h("div", "desc", (i.id === "secretaire" ? "En coulisse : résumés et traductions · " : i.id === "quyn" ? "En coulisse : regarde les images · " : "") + `${s_(i.demandes, "demande")}${i.ms ? ` · ${(i.ms / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s en moyenne` : ""}${i.erreurs ? ` · ${s_(i.erreurs, "erreur")}` : ""}`, m);
+      h("b", null, usd(i.cout), d); d.appendChild(document.createTextNode("aujourd'hui"));
+      r.addEventListener("click", () => ficheIa(i));
     });
-    const lg = h("div", "legend disk", null, meter);
-    [["seg-models", "Modèles d'IA", d.modeles_mo], ["seg-other", "Autres fichiers", other], ["seg-free", "Libre", d.libre_mo]].forEach(([c, n, v]) => {
-      const x = h("span", null, null, lg);
-      h("i", c, null, x);
-      x.appendChild(document.createTextNode(`${n} ${goDisk(v)}`));
-    });
+    const c3 = card(p, "Les dernières nouvelles");
+    if (S.events.length) S.events.slice(0, 5).forEach(e => evRow(e, c3)); else vide(c3, "Rien pour l'instant.");
+    btn("Tout voir", "sm", () => aller("direct"), h("div", "actions", null, c3));
+    h("p", "note", `Serveur NEXO ${o.version}, lancé ${ago(o.demarre)} · ${s_(o.comptes, "compte")} · ${s_(o.en_cours, "réponse")} en cours`, p);
   }
-  function renderModelsPage(soft) {
-    if (soft && S.ias && $("ias-box")) return loadIas();
-    const p = page();
-    if (S.preview) {
-      const r = h("div", "preview-bar", null, p);
-      h("span", "small", "Tu prépares sans ton Jetson.", r);
-      const g = h("div", "bar-act", null, r);
-      btn("Réessayer", "sm", () => start(), g);
-      btn("Se déconnecter", "sm ghost", async () => { await oublierCle(); start(); }, g);
-    }
-    seg(p, (S.preview ? [] : [["mine", "Mes IA"]]).concat([["cat", S.preview ? "Catalogue" : "Ajouter"], ["ex", "Exemples"], ["power", "Puissance"]]), S.sub.models, k => { S.sub.models = k; render(); });
-    ({ mine: modelsMine, cat: modelsCatalogue, ex: modelsExamples, power: modelsPower })[S.sub.models](p);
-  }
-  async function loadIas() {
-    const gen = S.renderGen;
-    try { S.ias = await api("/ia"); } catch (e) { const b = $("ias-box"); if (b && !S.ias) { b.textContent = ""; failed(b, e); } return; }
-    updateBadges();
-    if (gen === S.renderGen && S.page === "models" && S.sub.models === "mine") drawIas();
-  }
-  async function loadCatalogue(force) {
-    if (!S.preview && (!S.catalogue || force)) S.catalogue = await api("/ia/catalogue");
-    if (!C.doc) await coffre().catch(() => { /* sans les exemples, le catalogue du serveur reste utilisable */ });
-    return S.catalogue;
-  }
-  const busyIa = i => i.installation && !["ready", "error", "absent"].includes(i.installation.state);
-  function modelsMine(p) {
-    const c = card(p, "Stockage du Jetson");
-    h("div", null, null, c).id = "disk-box";
-    h("div", null, null, p).id = "ias-box";
-    $("ias-box").className = "page";
-    if (S.ias) drawIas(); else empty($("ias-box"), "Chargement…");
-    loadIas();
-  }
-  function iaStatus(i) {
-    const d = i.installation || {};
-    if (!i.active) return ["Désactivée", "off"];
-    if (d.state === "error") return ["Erreur", "bad"];
-    if (d.state === "absent" || !d.state) return ["En attente", "off"];
-    if (d.state !== "ready") return [`${Math.round(d.pct || 0)} %`, "warn"];
-    if (i.mesure_en_cours) return ["Mesure…", "warn"];
-    if (i.occupe) return ["Au travail", ""];
-    return i.charge ? ["Réveillée", ""] : ["Prête", "off"];
-  }
-  function drawIas() {
-    const j = S.ias, box = $("ias-box"), disk = $("disk-box");
-    if (!box || !disk) return;
-    disk.textContent = "";
-    diskBar(disk, j.disque);
-    const y = window.scrollY;
-    box.textContent = "";
-    Object.keys(ROLES).forEach(role => {
-      const list = j.ias.filter(i => i.role === role);
-      const c = card(box, ROLES[role][0], ROLES[role][2]);
-      const add = btn("+ Ajouter", "sm ghost", () => { S.sub.models = "cat"; S.catRole = role; render(); window.scrollTo(0, 0); }, c.head);
-      add.setAttribute("aria-label", "Ajouter un modèle à " + ROLES[role][0]);
-      const l = h("div", "list", null, c);
-      if (!list.length) empty(l, "Aucun modèle installé pour l'instant.");
-      list.forEach(i => {
-        const row = h("div", "model click", null, l);
-        row.tabIndex = 0;
-        row.setAttribute("role", "button");
-        h("div", "swatch", null, row).style.background = `var(${colorOf(i.adresse)})`;
-        const m = h("div", "main", null, row);
-        const t = h("div", "title wrap", i.nom, m);
-        if (i.principal && list.length > 1) h("span", "tag", "principale", t);
-        h("div", "desc", `${i.modele} · ${i.params}`, m);
-        const d = i.installation || {};
-        if (busyIa(i)) {
-          h("div", null, null, h("div", "progress", null, m)).style.width = (d.pct || 0) + "%";
-          h("div", "desc", d.detail || "Installation…", m);
-        } else if (d.state === "error") h("div", "desc tone-bad", d.detail || "L'installation a échoué.", m);
-        else if (i.mesure) h("div", "desc", `${speedText(i.mesure, i.mesure_unite)} mesurés`, m);
-        const [label, tone] = iaStatus(i);
-        const st = h("span", "state", null, row);
-        h("span", "dot in " + tone, null, st);
-        st.appendChild(document.createTextNode(label));
-        const open = () => openIa(i);
-        row.addEventListener("click", open);
-        row.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
-      });
-    });
-    window.scrollTo(0, y);
-  }
-  function openIa(i) {
+  function prixTexte(x) { return x.megapixel != null ? `${prix(x.megapixel)} par mégapixel` : `${prix(x.entree)} par million de tokens lus, ${prix(x.sortie)} écrits`; }
+  function ficheIa(i) {
     openSheet(sh => {
       h("h3", null, i.nom, sh);
-      h("p", "muted small", i.description, sh);
-      const kv = h("dl", "kv", null, sh);
-      const add = (k, v) => { if (v) { h("dt", null, k, kv); h("dd", null, v, kv); } };
-      add("Modèle", `${i.modele} (${i.params}, Q8)`);
-      add("Route", i.route);
-      add("Place prise", goDisk(i.disque_mo));
-      add("Mémoire prévue", nf.format(i.ram_mo) + " Mo");
-      add("Vitesse calculée", speedText(i.theorie, i.theorie_unite));
-      add("Vitesse mesurée", i.mesure ? `${speedText(i.mesure, i.mesure_unite)}${i.mesure_note ? " · " + i.mesure_note : ""} · ${ago(i.mesure_at)}` : i.mesure_note || "pas encore");
-      if (i.installation && i.installation.state === "error") add("Erreur", i.installation.detail);
-      const ready = i.installation && i.installation.state === "ready";
-      const same = S.ias.ias.filter(x => x.role === i.role);
+      const k = h("dl", "kv", null, sh), [etat] = etatIa(i);
+      [["État", etat], ["Service", { groq: "Groq", deepseek: "DeepSeek", fal: "fal.ai" }[i.service] || i.service], ["Modèle", i.modele], ["Prix en ce moment", prixTexte(i.prix)], ["Aujourd'hui", `${s_(i.demandes, "demande")}, ${usd(i.cout)}`]].forEach(([a, b]) => { h("dt", null, a, k); h("dd", null, b, k); });
       const act = h("div", "actions", null, sh);
-      const run = async (label, f) => { try { await f(); toast(label); closeSheet(); loadIas(); loadOverview(); } catch (e) { toast(e.message); } };
-      if (ready && !i.principal) btn("Mettre en principale", "primary", () => run(`${i.nom} est la principale`, () => api(`/ia/${i.adresse}/principal`, "POST")), act);
-      if (i.installation && i.installation.state === "error") btn("Réessayer", "primary", () => run("Nouvel essai lancé", () => api(`/ia/${i.adresse}/reessayer`, "POST")), act);
-      if (ready) btn("Mesurer la vitesse", "", () => run("Mesure lancée", () => api(`/ia/${i.adresse}/mesurer`, "POST")), act);
-      btn("Supprimer", "ghost", () => {
-        const others = same.filter(x => x !== i);
-        const warn = i.principal && others.length ? `\n${others[0].nom} deviendra la principale.` : "";
-        if (!confirm(`Supprimer ${i.nom} du Jetson ? ${goDisk(i.disque_mo)} seront libérés et sa route sera fermée.${warn}`)) return;
-        run(`${i.nom} supprimée`, async () => { await api(`/ia/${i.adresse}`, "DELETE"); S.catalogue = null; });
-      }, act).classList.add("tone-bad");
-      if (ready && same.length > 1) h("p", "muted small", i.principal ? "La principale répond quand quelqu'un choisit simplement « " + ROLES[i.role][0] + " »." : "Pour revenir en arrière, remets l'autre en principale : un seul appui.", sh);
-    });
-  }
-
-  function modelsCatalogue(p) {
-    chips(p, Object.keys(ROLES).map(r => [r, `${ROLES[r][0]} · ${ROLES[r][2]}`]), S.catRole, r => { S.catRole = r; render(); });
-    const tb = h("div", "toolbar", null, p);
-    const q = h("input", "input", null, tb);
-    q.type = "search"; q.placeholder = "Rechercher un modèle"; q.value = S.catQuery; q.setAttribute("aria-label", "Rechercher un modèle");
-    const box = h("div", "page", null, p);
-    empty(box, "Chargement…");
-    const gen = S.renderGen;
-    Promise.all([loadCatalogue(true), S.ias ? null : api("/ia").then(j => { S.ias = j; })]).then(() => { if (gen === S.renderGen) draw(); })
-      .catch(e => { if (gen === S.renderGen) { box.textContent = ""; failed(box, e); } });
-    q.addEventListener("input", () => { S.catQuery = q.value; if (S.catalogue) draw(); });
-    function draw() {
-      box.textContent = "";
-      const flat = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-      const words = flat(S.catQuery).split(/\s+/).filter(Boolean);
-      const all = S.catalogue.modeles.filter(m => m.role === S.catRole), who = ROLES[S.catRole][0];
-      const now = all.filter(m => m.installe).sort((a, b) => a.params_m - b.params_m)
-        .concat(S.ias.ias.filter(i => i.role === S.catRole && !S.catalogue.modeles.some(m => m.id === i.catalogue))      // installé, mais plus proposé
-          .map(i => ({ role: i.role, installe: i.adresse, nom: i.modele, description: i.description, params: i.params, disque_mo: i.disque_mo, ram_mo: i.ram_mo })));
-      h("div", "section-title", now.length > 1 ? "Tes modèles actuels" : "Ton modèle actuel", box);      // le repère, toujours en premier
-      if (now.length) now.forEach(m => catalogueCard(m, box));
-      else h("p", "muted small", `Pas encore de ${who} : choisis son premier modèle ici.`, box);
-      const list = all.filter(m => !m.installe
-        && words.every(w => flat([m.nom, m.description, m.licence, (m.forces || []).join(" ")].join(" ")).includes(w)))
-        .sort((a, b) => a.params_m - b.params_m);
-      h("div", "section-title", S.preview ? "Pour la suite" : "À ajouter", box);
-      if (!list.length) return empty(box, words.length ? "Aucun modèle ne correspond." : "Tu as déjà tous les modèles.");
-      list.forEach(m => catalogueCard(m, box));
-    }
-  }
-  function catalogueCard(m, box) {
-    const c = h("section", "card cat" + (m.installe ? " now" : ""), null, box);
-    const top = h("div", "cat-top", null, c);
-    const t = h("div", "main", null, top);
-    const name = h("h3", null, m.installe ? nameOf(m.installe) : m.nom, t);
-    if (m.installe) h("span", "tag", "actuel", name);
-    else if (m.conseille) h("span", "tag good", "conseillé", name);
-    h("p", "muted small", (m.installe ? m.nom + " · " : "") + m.description, t);
-    const f = h("dl", "facts", null, c);
-    const add = (k, v) => { if (!v) return; const d = h("div", null, null, f); h("dt", null, k, d); h("dd", null, v, d); };
-    add("Taille", m.params_m ? paramsText(m.params_m) : m.params);
-    add("Stockage", goDisk(m.disque_mo));
-    add("Mémoire", goDisk(m.ram_mo));
-    add(m.vitesse ? "Vitesse" : "Durée", m.vitesse ? speedText(m.vitesse, "tokens/s") : speedText(m.duree_s, "secondes"));
-    if (m.francais != null && m.role !== "elisa") add("Français", ["faible", "correct", "bon", "très bon"][m.francais] || "");
-    if ((m.forces || []).length) { const g = h("div", "tags", null, c); m.forces.forEach(x => h("span", "tag soft", x, g)); }
-    if (m.limites) h("p", "muted small", "Limite : " + m.limites, c);
-    const shows = exemples().liste.filter(x => x.modele === m.id);
-    if (shows.length) {
-      const g = h("div", "ex-strip", null, c);
-      shows.forEach(x => { if (x.fichier) exampleTile(x, g); if (x.reponse) exampleQuote(x, g); });
-    }
-    const act = h("div", "cat-act", null, c);
-    const legal = h("span", "muted small", [m.licence, m.date].filter(Boolean).join(" · "), act);
-    if (m.repo && /^[\w.-]+\/[\w.-]+$/.test(m.repo)) {
-      const a = h("a", "link small", "Hugging Face", legal.appendChild(document.createTextNode(" ")) && legal);
-      a.href = "https://huggingface.co/" + m.repo; a.target = "_blank"; a.rel = "noopener noreferrer";
-    }
-    if (m.installe || S.preview) return;
-    const b = btn(m.moteur_ok ? "Installer" : "Moteur absent", "sm" + (m.moteur_ok ? " primary" : ""), () => installForm(m), act);
-    if (!m.moteur_ok) b.addEventListener("click", ev => { ev.stopImmediatePropagation(); }, true);
-    if (!m.moteur_ok) { b.disabled = true; h("p", "muted small", `Il faut le moteur ${m.moteur}. Sur le Jetson : sudo python3 server.py install`, c); }
-  }
-  function installForm(m) {
-    const mine = S.ias.ias.filter(i => i.role === m.role), d = S.ias.disque;
-    const role = ROLES[m.role][0];
-    const left = d.libre_mo - m.disque_mo;
-    openSheet(sh => {
-      h("h3", null, `Installer ${m.nom}`, sh);
-      h("p", "muted small", "La route se crée toute seule, le Jetson télécharge le modèle en Q8, le vérifie, puis mesure sa vraie vitesse.", sh);
-      const kv = h("dl", "kv", null, sh);
-      const add = (k, v) => { h("dt", null, k, kv); h("dd", null, v, kv); };
-      add("Téléchargement", goDisk(m.disque_mo));
-      add("Libre après", left > 0 ? goDisk(left) : "pas assez de place");
-      let keepOld = null;
-      if (mine.length) {
-        const f = h("div", "field", null, sh);
-        const lb = h("label", null, `Et ${mine.length > 1 ? "les autres " + role : mine[0].nom} ?`, f);
-        keepOld = h("select", "input", null, f);
-        keepOld.id = "f-remplace"; lb.htmlFor = keepOld.id;
-        h("option", null, mine.length > 1 ? "Tout garder" : `Garder ${mine[0].nom} à côté`, keepOld).value = "";
-        mine.forEach(i => { h("option", null, `Remplacer ${i.nom}`, keepOld).value = i.adresse; });
-      }
-      let main = null;
-      if (mine.length) {
-        const l = h("label", "check", null, sh);
-        main = h("input", null, null, l); main.type = "checkbox";
-        l.appendChild(document.createTextNode(`En faire la ${role} principale dès qu'elle est prête`));
-        keepOld.addEventListener("change", () => { if (keepOld.value) main.checked = true; });
-      }
-      const act = h("div", "actions", null, sh);
-      const go1 = btn("Installer", "primary", async () => {
-        go1.disabled = true;
-        try {
-          const j = await api("/ia", "POST", { modele: m.id, principal: !!(main && main.checked), remplace: (keepOld && keepOld.value) || null });
-          closeSheet();
-          toast(`${j.nom} : installation lancée`);
-          S.catalogue = null; S.sub.models = "mine";
-          render(); window.scrollTo(0, 0);
-        } catch (e) { toast(e.message); go1.disabled = false; }
+      if (i.id !== "secretaire") btn(i.pause ? "Remettre en marche" : "Mettre en pause", i.pause ? "primary" : "danger", async () => {
+        if (await faire(`/ias/${i.id}`, "PUT", { pause: !i.pause }, i.pause ? `${i.nom} marche de nouveau` : `${i.nom} est en pause`)) { closeSheet(); chargeAccueil(); }
       }, act);
-      btn("Annuler", "ghost", closeSheet, act);
-    });
-  }
-
-  // Vrais résultats obtenus avec les modèles du catalogue (dans le coffre). Tout est affiché comme du texte, une image ou un objet 3D :
-  // le code écrit par une IA n'est jamais lancé ici.
-  function exampleTile(x, parent, caption) {
-    const b = h("button", "ex-tile", null, parent);
-    b.type = "button";
-    const i = h("img", null, null, b);
-    i.alt = `${x.nom} : ${x.titre}`;
-    montrer(i, x.affiche || x.fichier);
-    if (caption) { h("b", null, x.nom, b); h("span", null, caption, b); }
-    b.addEventListener("click", () => exampleSheet(x));
-    return b;
-  }
-  function exampleQuote(x, parent) {                       // ce que le modèle a répondu, en petit
-    const b = h("button", "ex-tile ex-quote", null, parent);
-    b.type = "button";
-    b.setAttribute("aria-label", `${x.nom} : lire sa réponse en entier`);
-    h("span", null, x.reponse, b);
-    b.addEventListener("click", () => exampleSheet(x));
-  }
-  function exampleSheet(x) {
-    const m = S.catalogue && S.catalogue.modeles.find(y => y.id === x.modele);
-    openSheet(sh => {
-      h("h3", null, `${x.nom} · ${x.titre}`, sh);
-      if (x.type === "model/gltf-binary") {
-        const c = h("canvas", "ex-big ex-3d", null, sh), t = h("p", "muted small", "Ouverture de l'objet…", sh);
-        c.setAttribute("role", "img"); c.setAttribute("aria-label", `${x.nom} : ${x.titre}, objet 3D à faire tourner`);
-        ouvrirFichier(x.fichier).then(b => window.NEXO_VUE3D(c, b)).then(() => { t.textContent = "Fais-le tourner avec ton doigt. Deux doigts pour zoomer."; },
-          () => { t.textContent = "Ce navigateur n'a pas pu afficher l'objet 3D."; });
-      } else if (x.fichier) {
-        const i = h("img", "ex-big", null, sh);
-        i.alt = `${x.nom} : ${x.titre}`;
-        montrer(i, x.fichier);
-      }
-      h("p", "small", "Demande : " + x.demande, sh);
-      if (x.reponse) h("p", "bubble user", x.reponse, sh);
-      if (x.note) h("p", "muted small", x.note, sh);
-      if (x.code) { const d = h("details", null, null, sh); h("summary", "small", "Voir le code écrit par l'IA", d); h("pre", "prompt", x.code, d); }
-      const act = h("div", "actions", null, sh);
-      if (m && !m.installe && m.moteur_ok) btn("Installer ce modèle", "primary", () => installForm(m), act);
       btn("Fermer", "ghost", closeSheet, act);
+      if (i.id !== "secretaire" && !i.pause) h("p", "note", i.id === "quyn" ? "En pause, ZÉPHYR et OXYGÈNE ne peuvent plus recevoir d'images. Le reste marche toujours." : "En pause, le site affiche « En pause pour le moment » et personne ne peut lui écrire.", sh);
     });
   }
-  function modelsExamples(p) {
-    const box = h("div", "page", null, p);
-    empty(box, "Chargement…");
-    const gen = S.renderGen;
-    Promise.all([loadCatalogue(), coffre(), S.ias ? null : api("/ia").then(j => { S.ias = j; })]).then(([cat]) => {
-      if (gen !== S.renderGen) return;
-      box.textContent = "";
-      const of = id => cat.modeles.find(m => m.id === id);
-      const how = x => { const m = of(x.modele); return !m ? "" : [paramsText(m.params_m), m.vitesse ? speedText(m.vitesse, "tokens/s") : speedText(m.duree_s, "secondes")].filter(Boolean).join(" · "); };
-      h("p", "muted small", exemples().note || "Pas encore d'exemple.", box);
-      exemples().groupes.forEach(g => {
-        const list = exemples().liste.filter(x => x.groupe === g.id);
-        if (!list.length && !g.vide) return;
-        const c = card(box, g.titre, g.sous);
-        if (!list.length) return void h("p", "muted small", g.vide, c);
-        if (g.image) montrer(Object.assign(h("img", "ex-big", null, c), { alt: "L'image montrée à tous les modèles" }), g.image);
-        if (!g.textes && list.some(x => x.fichier)) {
-          const grid = h("div", "ex-grid", null, c);
-          const seul = x => list.filter(y => y.modele === x.modele).length === 1;     // un même modèle montre plusieurs résultats : on dit lesquels
-          list.forEach(x => exampleTile(x, grid, seul(x) ? how(x) : x.titre));
-        } else list.forEach(x => {
-          const r = h("div", "ex-text", null, c);
-          const t = h("div", "title", x.nom, r);
-          h("span", "muted small", " " + how(x), t);
-          h("p", "bubble user", x.reponse, r);
-          if (x.note) h("p", "muted small", x.note, r);
-        });
+
+  // ------------------------------------------------------------------ DÉPENSES
+  const TACHES = { message: "Réponses aux messages", relecture: "Relecture en effort Élevé", correction: "Corrections du code", suite: "Suites de réponses trop longues", resume: "Résumés des discussions quittées", image: "Images créées", prompt: "Traduction des demandes d'images", regard: "Images regardées par QUYN", essai: "Essais de clés" };
+  function pageDepenses() {
+    charge(`/depenses?jours=${S.jours}`, (p, j) => {
+      chips(p, [[7, "7 jours"], [30, "30 jours"], [90, "90 jours"]], S.jours, k => { S.jours = k; render(); });
+      argentCarte(p, j.argent);
+      const total = j.ias.reduce((a, x) => a + x.cout, 0), dem = j.ias.reduce((a, x) => a + x.demandes, 0);
+      const c = card(p, "Dépenses par jour", `${usd(total)} sur ${S.jours} jours, ${s_(dem, "demande")}`);
+      NexoCharts.columns(h("div", null, null, c), { title: "Dépenses par jour", xTitle: "Jour", left: 46, labels: j.jours.map(x => x.jour), fmtLabel: jourCourt, fmtLong: jourCourt, fmtV: usd,
+        fmtY: v => v.toLocaleString("fr-FR", { maximumFractionDigits: 4 }) + " $", series: ORDRE.map(k => ({ name: iaNom(k), color: IAS[k][1], values: j.jours.map(x => x.ias[k] || 0) })).filter(s => s.values.some(Boolean)) });
+      if (!total) { vide(c, "Aucune dépense sur cette période."); }
+      const c2 = card(p, "Par IA", "La barre montre sa part des dépenses");
+      j.ias.forEach(x => {
+        const r = h("div", "ia", null, c2), sw = h("span", "swatch", null, r), m = h("div", "main", null, r), d = h("div", "side", null, r);
+        sw.style.background = iaCoul(x.id);
+        h("div", "title", x.nom, m);
+        h("div", "desc", x.id === "elisa" ? s_(x.images, "image") : `${nombre(x.entree)} tokens lus, ${nombre(x.sortie)} écrits${x.economise > 0.0001 ? ` · ${usd(x.economise)} économisés grâce au cache` : ""}`, m);
+        const b = h("div", null, null, h("div", "part", null, m)); b.style.width = pct(x.cout, total) + "%"; b.style.background = iaCoul(x.id);
+        h("b", null, usd(x.cout), d); d.appendChild(document.createTextNode(pct(x.cout, total) + " %"));
       });
-    }).catch(e => { if (gen === S.renderGen) { box.textContent = ""; failed(box, e); } });
+      if (!j.ias.length) vide(c2, "Rien pour l'instant.");
+      const ef = j.ias.filter(x => Object.values(x.efforts).some(y => y.demandes));
+      if (ef.length) {
+        const c3 = card(p, "Ce que coûte une réponse", "En moyenne, selon l'effort");
+        table(c3, ["IA", "Faible", "Moyen", "Élevé"], ef.map(x => [iaNom(x.id)].concat(Object.keys(EFFORT).map(e => { const y = x.efforts[e]; return y && y.demandes ? usd(y.cout / y.demandes) : "—"; }))));
+      }
+      const g = h("div", "grid2", null, p);
+      const c4 = card(g, "À quoi sert l'argent");
+      j.taches.forEach(x => { const r = h("div", "row", null, c4); h("div", "main", TACHES[x.tache] || x.tache, r); h("div", "side", usd(x.cout), r); });
+      if (!j.taches.length) vide(c4, "Rien pour l'instant.");
+      const c5 = card(g, "Comptes qui coûtent le plus");
+      j.comptes.forEach(x => { const r = h("div", "row click", null, c5), m = h("div", "main", null, r); h("div", "title", x.pseudo, m); h("div", "desc", s_(x.demandes, "demande"), m); h("div", "side", usd(x.cout), r); r.addEventListener("click", () => ouvreCompte(x.id)); });
+      if (!j.comptes.length) vide(c5, "Rien pour l'instant.");
+      if (j.mois.length > 1) NexoCharts.columns(h("div", null, null, card(p, "Mois par mois")), { title: "Dépenses par mois", xTitle: "Mois", left: 46, labels: j.mois.map(x => x.mois), fmtLabel: moisCourt, fmtLong: moisCourt, fmtV: usd, fmtY: v => v.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) + " $", series: [{ name: "Dépenses", color: "--s1", values: j.mois.map(x => x.cout) }] });
+      const c6 = card(p, "Prix des API", "Pour 1 million de tokens, réglés dans le serveur");
+      table(c6, ["IA", "Lu", "Déjà lu", "Écrit"], j.prix.filter(x => x.prix.megapixel == null).flatMap(x => [[iaNom(x.id), prix(x.prix.entree), prix(x.prix.cache), prix(x.prix.sortie)]].concat(x.plein ? [[iaNom(x.id) + ", heures pleines", prix(x.plein.entree), prix(x.plein.cache), prix(x.plein.sortie)]] : [])));
+      j.prix.filter(x => x.prix.megapixel != null).forEach(x => h("p", "note", `${iaNom(x.id)} : ${prix(x.prix.megapixel)} par mégapixel, donc le même prix en Faible, Moyen et Élevé. Une image fait un peu moins de 1 mégapixel.`, c6));
+      h("p", "note", "Le total exact est sur les sites de Groq, DeepSeek et fal.ai. Ici, c'est calculé par ton serveur à partir des tokens qu'ils annoncent.", c6);
+    });
   }
 
-  function modelsPower(p) {
-    const box = h("div", "page", null, p);
-    empty(box, "Chargement…");
-    const gen = S.renderGen;
-    Promise.all([loadCatalogue(), S.preview ? S.ias : api("/ia")]).then(([cat, ias]) => {
-      if (gen !== S.renderGen) return;
-      S.ias = ias;
-      box.textContent = "";
-      const J = cat.jetson;
-      const c = card(box, "Puissance théorique en Q8", `${J.nom} : moyenne calculée sur le catalogue`);
-      const t = h("table", "dtable", null, h("div", "table-wrap", null, c));
-      const hr = h("tr", null, null, h("thead", null, null, t));
-      ["IA", "Modèles", "Taille moy.", "Moyenne"].forEach(x => h("th", null, x, hr));
-      const tb = h("tbody", null, null, t);
-      Object.keys(ROLES).forEach(r => {
-        const m = cat.moyennes[r]; if (!m) return;
-        const row = h("tr", null, null, tb);
-        h("td", null, ROLES[r][0], row);
-        h("td", null, nf.format(m.modeles), row);
-        h("td", null, paramsText(m.params_moyens_m), row);
-        h("td", null, speedText(m.moyenne, m.unite === "tokens/s" ? "tokens/s" : "secondes"), row);
-      });
-      h("p", "muted small", "Plus le modèle est petit, plus il est rapide. Durées pour une image, une vidéo ou un modèle 3D.", c);
-      const c2 = card(box, "Ce que peut porter le Jetson");
-      const kv = h("dl", "kv", null, c2);
-      const add = (k, v) => { h("dt", null, k, kv); h("dd", null, v, kv); };
-      add("Plus gros modèle en Q8", `≈ ${paramsText(J.limite_params_q8_m)} de paramètres`);
-      add("Mémoire pour les IA", go(J.budget_ia_mo));
-      add("Débit mémoire", `${J.bande_passante_go_s} Go/s`);
-      add("Calcul", `${J.tops_int8} TOPS (INT8)`);
-      add("Un paramètre en Q8", `${String(J.octets_par_param_q8).replace(".", ",")} octet`);
-      if (S.preview) return;
-      const c3 = card(box, "Calculé et mesuré", "Vraie vitesse sur ton Jetson, mesurée après chaque installation");
-      const done = ias.ias.filter(i => i.mesure);
-      if (!done.length) empty(c3, "Aucune mesure pour l'instant.");
-      else {
-        const t3 = h("table", "dtable", null, h("div", "table-wrap", null, c3));
-        const h3 = h("tr", null, null, h("thead", null, null, t3));
-        ["IA", "Calculée", "Mesurée"].forEach(x => h("th", null, x, h3));
-        const b3 = h("tbody", null, null, t3);
-        done.forEach(i => { const r = h("tr", null, null, b3); h("td", null, i.nom, r); h("td", null, speedText(i.theorie, i.theorie_unite) || "—", r); h("td", null, speedText(i.mesure, i.mesure_unite), r); });
+  // ------------------------------------------------------------------ LIMITES
+  function pageLimites() { charge("/limites", dessineLimites); }
+  function dessineLimites(p, j) {
+    const v = j.valeurs, d = j.defaut, champs = {};
+    const ligne = (c, k, nom, aide) => {
+      const r = h("div", "lim", null, c), l = h("label", null, nom, r), i = h("input", "input", null, r);
+      i.id = "lim-" + k; l.htmlFor = i.id; i.type = "text"; i.inputMode = k.startsWith("budget") ? "decimal" : "numeric"; i.autocomplete = "off"; i.value = nf.format(v[k]);
+      h("small", null, aide + (v[k] !== d[k] ? ` (au départ : ${nf.format(d[k])})` : ""), r);
+      champs[k] = i;
+    };
+    const enregistre = async (cles, b) => {
+      const corps = {};
+      for (const k of cles) {
+        const t = champs[k].value.replace(/[\s\u00a0\u202f$]/g, "").replace(",", "."), n = Number(t);
+        if (!t || !Number.isFinite(n)) { toast("Entre un nombre."); champs[k].focus(); return; }
+        if (n !== v[k]) corps[k] = k.startsWith("budget") ? n : Math.round(n);
       }
-      const c4 = card(box, "Moteurs installés", "Les programmes qui font tourner les modèles");
-      const l = h("div", "list", null, c4);
-      Object.keys(ias.moteurs).forEach(k => {
-        const r = h("div", "row", null, l);
-        h("div", "title main", k, r);
-        const st = h("span", "state", null, r);
-        h("span", "dot in " + (ias.moteurs[k] ? "" : "bad"), null, st);
-        st.appendChild(document.createTextNode(ias.moteurs[k] ? "Installé" : "Absent"));
-      });
-      if (Object.values(ias.moteurs).some(v => !v)) h("p", "muted small", "Pour ajouter un moteur absent, sur le Jetson : sudo python3 server.py install", c4);
-    }).catch(e => { if (gen === S.renderGen) { box.textContent = ""; failed(box, e); } });
+      if (!Object.keys(corps).length) { toast("Rien n'a changé."); return; }
+      b.disabled = true;
+      const r = await faire("/limites", "PUT", corps, "Enregistré");
+      b.disabled = false;
+      if (r) { const p2 = page(); dessineLimites(p2, r); chargeAccueil(); }
+    };
+    const pied = (c, cles) => {
+      const act = h("div", "actions", null, c), b = btn("Enregistrer", "primary", () => enregistre(cles, b), act);
+      if (cles.some(k => v[k] !== d[k])) btn("Valeurs de départ", "ghost", async () => { const r = await faire("/limites", "PUT", Object.fromEntries(cles.map(k => [k, null])), "Valeurs de départ remises"); if (r) { const p2 = page(); dessineLimites(p2, r); chargeAccueil(); } }, act);
+    };
+    const c1 = card(p, "Budget, tout le monde réuni", "Le garde-fou : quand il est atteint, les IA s'arrêtent, même si quelqu'un contourne sa limite");
+    jauge(c1, j.argent.jour, v.budget_jour, `Aujourd'hui : ${usd(j.argent.jour)}`); jauge(c1, j.argent.mois, v.budget_mois, `Ce mois-ci : ${usd(j.argent.mois)}`);
+    h("div", null, null, c1).style.height = "8px";
+    ligne(c1, "budget_jour", "Par jour, en $", "À 80 %, tout le monde passe en effort Faible. À 100 %, les IA s'arrêtent jusqu'à minuit.");
+    ligne(c1, "budget_mois", "Par mois, en $", "À 100 %, les IA s'arrêtent jusqu'au mois prochain.");
+    pied(c1, ["budget_jour", "budget_mois"]);
+    const c2 = card(p, "Limites par personne et par jour", `Elles repartent à zéro à minuit, dans ${duree((j.revient - Date.now()) / 1000)}`);
+    const pire = Object.values(j.pire_personne).reduce((a, b) => a + b, 0);
+    ["zephyr", "oxygene"].forEach(k => ligne(c2, k, `${iaNom(k)}, en tokens`, `Au pire, une personne coûte ${usd(j.pire_personne[k])} par jour`));
+    const cr = j.credits_image;
+    ligne(c2, "elisa", "ELISA, en crédits", `Une image : ${cr.faible} en Faible, ${cr.moyen} en Moyen, ${cr.eleve} en Élevé. Au pire, ${usd(j.pire_personne.elisa)} par jour`);
+    ligne(c2, "images", "Images envoyées", "Toutes les IA réunies");
+    pied(c2, ["zephyr", "oxygene", "elisa", "images"]);
+    h("p", "note", `Une personne qui utilise tout, partout, coûte au maximum ${usd(pire)} par jour. Le site affiche les nouvelles limites tout seul.`, c2);
+    const c3 = card(p, "Où en sont les gens aujourd'hui");
+    table(c3, ["IA", "Personnes", "Moyenne", "À la limite"], Object.keys(j.resume).map(k => [iaNom(k), nombre(j.resume[k].personnes), nombre(j.resume[k].moyenne), nombre(j.resume[k].finis)]));
+    const c4 = card(p, "Proches de leur limite", "60 % ou plus");
+    j.proches.forEach(x => { const r = h("div", "row click", null, c4), m = h("div", "main", null, r); h("div", "title", x.pseudo, m); jauge(m, x.utilise, x.max, `${iaNom(x.ia)} : ${nombre(x.utilise)} sur ${unite(x.ia, x.max)}`); r.addEventListener("click", () => ouvreCompte(x.compte)); });
+    if (!j.proches.length) vide(c4, "Personne pour l'instant.");
+    const a = j.anti_contournement, c5 = card(p, "Contre les tricheurs", "Réglé dans le serveur"), k = h("dl", "kv", null, c5);
+    [["Limites comptées", "par appareil, par compte et par connexion Internet, en même temps"], ["Nouveaux comptes", `tous ceux créés aujourd'hui sur une même connexion partagent ${s_(a.compte_du_jour, "limite")}`], ["Dès le lendemain", `une connexion a droit à ${s_(a.compte_ancien, "limite")}`],
+      ["Créations", `${s_(a.comptes_reseau, "compte")} par connexion et ${s_(a.comptes_jour, "compte")} en tout, par jour`]].forEach(([x, y]) => { h("dt", null, x, k); h("dd", null, y, k); });
+  }
+
+  // ------------------------------------------------------------------ EN DIRECT
+  const EV = {
+    compte: ["Compte", "good", "M9 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM2 21a7 7 0 0 1 14 0M19 8v6M16 11h6"],
+    signalement: ["Signalement", "warn", "M4 21V4h12l-2 4 2 4H4"],
+    suspension: ["Suspension", "bad", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8"],
+    chat: ["Message d'une personne suspendue", "warn", "M4 5h16v11H9l-5 4z"],
+    avertissement: ["Avertissement envoyé", "warn", ALERTE],
+    attaque: ["Trop de demandes", "bad", "M13 2L4 14h7l-1 8 9-12h-7z"],
+    robot: ["Vérification anti-robot ratée", "bad", "M7 8h10v10H7zM12 8V4M9 12v1M15 12v1M4 12v3M20 12v3"],
+    securite: ["Sécurité", "warn", "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"],
+    panne: ["Panne", "bad", ALERTE],
+    budget_fini: ["Budget atteint", "bad", ALERTE],
+    budget_prudence: ["Budget", "warn", ALERTE],
+    reglage: ["Réglage", "", "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4"],
+    annonce: ["Annonce publiée", "", "M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM16 8a5 5 0 0 1 0 8"],
+    like: ["J'aime", "good", "M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z"],
+  };
+  const GROUPES = { tout: ["Tout", null], comptes: ["Comptes", ["compte", "like"]], moderation: ["Modération", ["signalement", "suspension", "chat", "avertissement"]], securite: ["Sécurité", ["attaque", "robot", "securite"]], serveur: ["Serveur", ["panne", "budget_fini", "budget_prudence", "reglage", "annonce"]] };
+  const PREVENIR = new Set(["signalement", "chat", "panne", "attaque", "budget_fini", "budget_prudence"]);
+  function evRow(e, parent, neuf) {
+    const [label, ton, icone] = EV[e.type] || [e.type, "", ALERTE], r = h("div", "ev" + (neuf ? " new" : ""), null, parent);
+    svgIcon(icone, h("div", "ev-icon " + (ton ? "tone-" + ton : ""), null, r));
+    const b = h("div", "main", null, r);
+    h("div", "who", e.pseudo || label, b);
+    h("div", "what", e.texte, b);
+    h("div", "when", (e.pseudo ? label + " · " : "") + ago(e.ts), b);
+    if (e.compte) { r.style.cursor = "pointer"; r.addEventListener("click", () => ouvreCompte(e.compte)); }
+  }
+  async function suivre() {
+    if (suivre.occupe || !S.token) return;
+    suivre.occupe = true;
+    try {
+      const premier = !S.lastId, j = await api("/events" + (premier ? "" : `?after_id=${S.lastId}`));
+      S.aTraiter = j.a_traiter;
+      if (j.evenements.length) {
+        S.lastId = Math.max(S.lastId, j.evenements[0].id);
+        S.events = j.evenements.concat(S.events).slice(0, 500);
+        if (!premier) {
+          if (S.page !== "direct") S.unseen += j.evenements.length;
+          const g = j.evenements.find(e => PREVENIR.has(e.type));
+          if (g && S.page !== "direct") toast(`${EV[g.type][0]} : ${g.texte}`.slice(0, 120));
+        }
+        if (S.page === "direct") pageDirect(new Set(premier ? [] : j.evenements.map(e => e.id)));
+        else if (S.page === "accueil" && premier) pageAccueil();
+      }
+      badges();
+    } catch (e) { /* affiché en haut */ } finally { suivre.occupe = false; }
+  }
+  function pageDirect(neufs) {
+    const p = page(), g = GROUPES[S.filtre][1], L2 = S.events.filter(e => !g || g.includes(e.type));
+    chips(p, Object.entries(GROUPES).map(([k, x]) => [k, x[0]]), S.filtre, k => { S.filtre = k; pageDirect(); });
+    const c = card(p);
+    L2.forEach(e => evRow(e, c, neufs instanceof Set && neufs.has(e.id)));
+    if (!L2.length) vide(c, "Rien pour l'instant.");
+    if (S.events.length >= 60 && !S.fini) btn("Voir plus ancien", "sm", async () => {
+      const j = await faire(`/events?before_id=${S.events[S.events.length - 1].id}`);
+      if (j) { S.events = S.events.concat(j.evenements); S.fini = j.evenements.length < 60; if (S.page === "direct") pageDirect(); }
+    }, h("div", "actions", null, c));
+    h("p", "note", "Le contenu des messages n'est jamais affiché ici : le serveur ne l'enregistre pas.", p);
   }
 
   // ------------------------------------------------------------------ COMPTES
-  function renderAccounts() {
-    const p = page();
-    const tb = h("div", "toolbar", null, p);
-    const q = h("input", "input", null, tb);
-    q.type = "search"; q.placeholder = "Rechercher un pseudo"; q.value = S.accQuery; q.setAttribute("aria-label", "Rechercher un pseudo");
-    const sort = h("select", "input", null, tb);
-    sort.style.flex = "0 0 auto";
-    sort.setAttribute("aria-label", "Trier");
-    [["recent", "Plus récents"], ["active", "Actifs récemment"], ["messages", "Plus de messages"], ["name", "Par nom"]].forEach(([v, l]) => {
-      const o = h("option", null, l, sort); o.value = v; if (v === S.accSort) o.selected = true;
-    });
-    const c = card(p);
-    const info = h("div", "muted small", "", c);
-    const list = h("div", "list", null, c);
-    const more = btn("Voir plus", "full", () => load(true), c);
-    more.hidden = true;
-    let offset = 0, timer = 0;
-    const gen = S.renderGen;
-    async function load(append) {
-      if (!append) { offset = 0; list.textContent = ""; }
-      try {
-        const j = await api(`/accounts?q=${encodeURIComponent(S.accQuery)}&sort=${S.accSort}&offset=${offset}&limit=50`);
-        if (gen !== S.renderGen) return;
-        info.textContent = `${nf.format(j.total)} compte(s)`;
-        if (!j.accounts.length && !append) empty(list, S.accQuery ? "Aucun pseudo ne correspond." : "Aucun compte pour l'instant.");
-        j.accounts.forEach(a => accRow(a, list));
-        offset += j.accounts.length;
-        more.hidden = offset >= j.total;
-      } catch (e) { failed(list, e); }
-    }
-    q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { S.accQuery = q.value.trim(); load(false); }, 300); });
-    sort.addEventListener("change", () => { S.accSort = sort.value; load(false); });
-    load(false);
+  function avatar(a, parent) {
+    const v = h("div", "avatar", null, parent);
+    if (/^data:image\/(png|jpeg|webp);base64,/.test(a.avatar || "")) { const i = h("img", null, null, v); i.alt = ""; i.src = a.avatar; } else v.textContent = (a.pseudo || "?").trim().charAt(0).toUpperCase() || "?";
   }
-  function initials(name) { return (name || "?").trim().charAt(0).toUpperCase() || "?"; }
-  function accRow(a, list) {
-    const row = h("div", "row click", null, list);
-    row.tabIndex = 0;
-    h("div", "avatar", initials(a.username), row);
-    const main = h("div", "main", null, row);
-    h("div", "title", a.username, main);
-    h("div", "desc", `${nf.format(a.messages)} message(s) · vu ${ago(a.last_seen)}`, main);
-    const side = h("div", "side", null, row);
-    if (a.banned_until && a.banned_until > Date.now()) {
-      const b = h("span", "state tone-bad", "Banni", side);
-      b.title = "jusqu'au " + dateLong(a.banned_until);
-    } else {
-      h("span", null, "créé " + ago(a.created_at), side);
+  function pageComptes() {
+    const p = page(), bar = h("div", "toolbar", null, p), i = h("input", "input", null, bar), tri = h("select", "input", null, bar), c = card(p);
+    i.type = "search"; i.placeholder = "Pseudo"; i.value = S.q; i.setAttribute("aria-label", "Chercher un pseudo"); tri.setAttribute("aria-label", "Trier");
+    [["recent", "Vus récemment"], ["nouveau", "Nouveaux"], ["cout", "Plus coûteux ce mois-ci"], ["messages", "Plus de messages"]].forEach(([k, l]) => { const o = h("option", null, l, tri); o.value = k; o.selected = k === S.tri; });
+    let n = 0, tour = 0;
+    async function liste(suite) {
+      const t = ++tour;
+      n = suite ? n + 1 : 0;
+      try {
+        const j = await api(`/accounts?q=${encodeURIComponent(S.q)}&tri=${S.tri}&page=${n}`);
+        if (t !== tour) return;
+        if (!suite) { c.textContent = ""; h("p", "muted small", s_(j.total, "compte"), c).style.margin = "0 0 4px"; } else c.lastChild.remove();
+        j.comptes.forEach(a => {
+          const r = h("div", "row click", null, c); avatar(a, r);
+          const m = h("div", "main", null, r), ti = h("div", "title", a.pseudo + " ", m); if (a.ban) h("span", "state tone-bad", "Suspendu", ti);
+          h("div", "desc", `${s_(a.messages, "message")} · vu ${ago(a.vu)}`, m);
+          h("div", "side", usd(a.cout), r).title = "ce mois-ci";
+          r.addEventListener("click", () => ouvreCompte(a.id));
+        });
+        if (!j.total) vide(c, S.q ? "Aucun pseudo ne correspond." : "Aucun compte pour l'instant.");
+        if (j.suite) btn("Voir la suite", "sm", () => liste(true), h("div", "actions", null, c));
+      } catch (e) { if (t === tour && !suite) { c.textContent = ""; vide(c, e.message); } }
     }
-    const open = () => openAccount(a.id);
-    row.addEventListener("click", open);
-    row.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
+    let att = 0;
+    i.addEventListener("input", () => { S.q = i.value.trim(); clearTimeout(att); att = setTimeout(() => liste(), 300); });
+    tri.addEventListener("change", () => { S.tri = tri.value; liste(); });
+    liste();
+  }
+  async function ouvreCompte(id) {
+    const a = await faire(`/accounts/${id}`);
+    if (!a) return;
+    openSheet(sh => {
+      const tete = h("div", "row", null, sh); avatar(a, tete);
+      const m = h("div", "main", null, tete); h("h3", null, a.pseudo, m); h("div", "desc", `Compte n° ${a.id}, créé le ${quand(a.cree)}`, m);
+      if (a.ban) bandeau(sh, "bad", a.ban.message, a.ban.fin > Date.now() + 3e11 ? "Suspendu pour toujours" : `Jusqu'au ${quand(a.ban.fin)}`, EV.suspension[2]);
+      h("div", "section-title", "Aujourd'hui", sh);
+      Object.entries(a.limites).forEach(([k, x]) => jauge(sh, x.utilise, x.max, `${k === "images" ? "Images envoyées" : iaNom(k)} : ${nombre(x.utilise)} sur ${unite(k, x.max)}`));
+      h("div", "section-title", "Ce qu'il coûte, sur 30 jours", sh);
+      NexoCharts.columns(h("div", null, null, sh), { title: "Coût par jour", xTitle: "Jour", left: 46, height: 140, labels: a.jours.map(x => x.jour), fmtLabel: jourCourt, fmtLong: jourCourt, fmtV: usd, fmtY: v => v.toLocaleString("fr-FR", { maximumFractionDigits: 4 }) + " $", series: [{ name: "Coût", color: "--s1", values: a.jours.map(x => x.cout) }] });
+      const k = h("dl", "kv", null, sh);
+      [["Coût total", usd(a.cout_total)], ["Messages", nombre(a.messages)], ["Par IA", a.ias.map(x => `${iaNom(x.ia)} ${usd(x.cout)}`).join(", ") || "rien"], ["Vu", ago(a.vu)], ["Appareils", nombre(a.appareils)], ["Même connexion", a.meme_reseau ? s_(a.meme_reseau, "autre compte").replace("autre comptes", "autres comptes") : "aucun autre compte"],
+        ["Mémoire", a.dossiers ? s_(a.dossiers, "dossier") + " (contenu privé)" : "vide"], ["Suspensions", nombre(a.bans)]].forEach(([x, y]) => { h("dt", null, x, k); h("dd", null, y, k); });
+      const act = h("div", "actions", null, sh), fini = () => { closeSheet(); if (S.page !== "accueil") render(); chargeAccueil(); };
+      btn("Avertir", "", () => ecrire(`Avertir ${a.pseudo}`, "Le message s'affiche sur son écran.", 300, "Envoyer", t => faire(`/accounts/${a.id}/warn`, "POST", { texte: t }, "Avertissement envoyé")), act);
+      btn("Rendre ses limites", "", async () => { if (await faire(`/accounts/${a.id}/rendre`, "POST", {}, "Sa journée repart à zéro")) fini(); }, act);
+      if (a.ban) btn("Lever la suspension", "", async () => { if (await faire(`/bans/${a.ban.id}/lift`, "POST", {}, "Suspension levée")) fini(); }, act);
+      else btn("Suspendre", "danger", () => suspendre(a, fini), act);
+      btn("Supprimer", "danger", () => confirmer(`Supprimer ${a.pseudo} ?`, "Son compte, sa mémoire et ses discussions sont effacés, sur le serveur et sur son appareil. C'est définitif.", "Supprimer", async () => { if (await faire(`/accounts/${a.id}/delete`, "POST", {}, "Compte supprimé")) fini(); }), act);
+    });
   }
 
-  // ------------------------------------------------------------------ fenêtres
+  // ------------------------------------------------------------------ fenêtres du bas
   function openSheet(build) {
     closeSheet();
-    const bg = h("div", "sheet-bg", null, $("sheet-root"));
-    const sh = h("div", "sheet", null, bg);
-    sh.setAttribute("role", "dialog");
-    sh.setAttribute("aria-modal", "true");
+    const avant = document.activeElement, bg = h("div", "sheet-bg", null, $("sheet-root")), sh = h("div", "sheet", null, bg);
+    sh.setAttribute("role", "dialog"); sh.setAttribute("aria-modal", "true"); sh.tabIndex = -1;
     h("div", "grip", null, sh);
     bg.addEventListener("click", e => { if (e.target === bg) closeSheet(); });
     document.addEventListener("keydown", escClose);
+    closeSheet.retour = avant;
     build(sh);
-    return sh;
+    if (!sh.contains(document.activeElement)) sh.focus({ preventScroll: true });
   }
   function escClose(e) { if (e.key === "Escape") closeSheet(); }
-  function closeSheet() {
-    $("sheet-root").textContent = "";
-    document.removeEventListener("keydown", escClose);
+  function closeSheet() { $("sheet-root").textContent = ""; document.removeEventListener("keydown", escClose); if (closeSheet.retour && closeSheet.retour.isConnected) closeSheet.retour.focus({ preventScroll: true }); closeSheet.retour = null; }
+  function confirmer(titre, texte, ok, action) {
+    openSheet(sh => { h("h3", null, titre, sh); h("p", "muted", texte, sh); const act = h("div", "actions", null, sh), b = btn(ok, "danger", async () => { b.disabled = true; await action(); b.disabled = false; }, act); btn("Annuler", "ghost", closeSheet, act); });
   }
-
-  async function openAccount(id) {
-    let a;
-    try { a = await api(`/accounts/${encodeURIComponent(id)}`); } catch (e) { toast(e.status === 404 ? "Ce compte n'existe plus." : e.message); return; }
+  function ecrire(titre, aide, max, ok, action, depart) {
     openSheet(sh => {
-      const top = h("div", "row", null, sh);
-      top.style.borderTop = "0";
-      const av = h("div", "avatar", null, top);
-      av.style.width = av.style.height = "56px";
-      if (a.avatar && /^data:image\/(png|jpeg|webp);base64,/.test(a.avatar)) {
-        const img = h("img", null, null, av); img.src = a.avatar; img.alt = "";
-      } else av.textContent = initials(a.username);
-      const tm = h("div", "main", null, top);
-      h("h3", null, a.username, tm);
-      h("div", "desc", `Compte n° ${a.id} · appareil ${a.device || "?"} · réseau ${a.network || "?"}`, tm);
-      const kv = h("dl", "kv", null, sh);
-      const add = (k, v) => { h("dt", null, k, kv); h("dd", null, v, kv); };
-      add("Créé", dateLong(a.created_at));
-      add("Dernière visite", ago(a.last_seen));
-      add("Messages", nf.format(a.messages));
-      add("Mot de passe", a.has_password ? "Oui (chiffré, illisible même pour toi)" : "Non");
-      if (a.user_info) add("Infos perso", a.user_info);
-      if (a.devices_on_network > 1) add("Même réseau", `${a.devices_on_network} appareils`);
-      if (a.requests && a.requests.length) add("Utilisation", a.requests.map(r => `${nameOf(r.model)} ${r.n}`).join(" · "));
-      const activeBan = (a.bans || []).find(b => !b.lifted_at && b.ends_at > Date.now());
-      if (activeBan) add("Banni", `jusqu'au ${activeBan.ends_at - Date.now() > 50 * 365 * 864e5 ? "… définitivement" : dateLong(activeBan.ends_at)} · ${activeBan.message || ""}`);
-
-      const actions = h("div", "actions", null, sh);
-      btn("Avertir", "", () => warnForm(a), actions);
-      btn("Bannir", "danger", () => banForm({ account_id: a.id, name: a.username }), actions);
-      btn("Supprimer le compte", "ghost", async () => {
-        if (!confirm(`Supprimer définitivement le compte « ${a.username} » ?`)) return;
-        try { await api(`/accounts/${a.id}/delete`, "POST"); toast("Compte supprimé"); closeSheet(); if (S.page === "accounts") render(); }
-        catch (e) { toast(e.message); }
-      }, actions).classList.add("tone-bad");
-
-      if (a.views && a.views.length) {
-        h("div", "section-title", "Annonces vues", sh);
-        const l = h("div", "list", null, sh);
-        a.views.forEach(v => { const r = h("div", "row", null, l); const m = h("div", "main", null, r); h("div", "title", v.title || "Annonce", m); h("div", "side", ago(v.ts), r); });
-      }
-      if (a.reports && a.reports.length) {
-        h("div", "section-title", "Ses signalements", sh);
-        const l = h("div", "list", null, sh);
-        a.reports.forEach(v => { const r = h("div", "row", null, l); const m = h("div", "main", null, r); h("div", "desc", v.message, m); h("div", "side", ago(v.ts), r); });
-      }
-      if (a.events && a.events.length) {
-        h("div", "section-title", "Historique", sh);
-        const l = h("div", "list", null, sh);
-        a.events.forEach(e => evRow(e, l));
-      }
-    });
-  }
-
-  function warnForm(a) {
-    openSheet(sh => {
-      h("h3", null, `Avertir ${a.username}`, sh);
-      h("p", "muted small", "Le message s'affiche sur son écran à sa prochaine visite.", sh);
-      const t = h("textarea", "input", null, sh);
-      t.maxLength = 300; t.placeholder = "Ton message";
-      const act = h("div", "actions", null, sh);
-      btn("Envoyer", "primary", async () => {
-        if (!t.value.trim()) return;
-        try { await api(`/accounts/${a.id}/warn`, "POST", { message: t.value.trim() }); toast("Avertissement envoyé"); closeSheet(); }
-        catch (e) { toast(e.message); }
-      }, act);
+      h("h3", null, titre, sh); h("p", "muted small", aide, sh);
+      const t = h("textarea", "input", null, sh), act = h("div", "actions", null, sh);
+      t.maxLength = max; t.value = depart || ""; t.setAttribute("aria-label", titre);
+      if (max > 1000) t.style.minHeight = "50dvh";
+      const b = btn(ok, "primary", async () => { if (!t.value.trim()) return; b.disabled = true; if (await action(t.value.trim())) closeSheet(); b.disabled = false; }, act);
       btn("Annuler", "ghost", closeSheet, act);
-      setTimeout(() => t.focus(), 50);
+      if (max <= 1000) t.focus();
     });
   }
-
-  function banForm(target) {
+  function suspendre(a, fini) {
     openSheet(sh => {
-      h("h3", null, `Bannir ${target.name}`, sh);
-      const f1 = h("div", "field", null, sh);
-      h("label", null, "Durée", f1);
-      const dur = h("select", "input", null, f1);
-      [[10, "10 minutes"], [60, "1 heure"], [1440, "24 heures"], [10080, "7 jours"], [43200, "30 jours"], [0, "Définitif"]].forEach(([v, l]) => {
-        const o = h("option", null, l, dur); o.value = String(v); if (v === 1440) o.selected = true;
-      });
-      const f2 = h("div", "field", null, sh);
-      h("label", null, "Raison (affichée à la personne)", f2);
-      const msg = h("input", "input", null, f2);
-      msg.maxLength = 300; msg.placeholder = "Ex. : spam, insultes…";
-      const scope = ["identity"];
-      if (target.account_id) scope.push("account");
-      const ipl = h("label", "check", null, sh);
-      const ip = h("input", null, null, ipl); ip.type = "checkbox";
-      ipl.appendChild(document.createTextNode("Bloquer aussi son réseau (tous les appareils de sa box)"));
-      h("p", "muted small", target.account_id ? "Le compte et l'appareil sont bannis." : "L'appareil est banni.", sh);
-      const act = h("div", "actions", null, sh);
-      btn("Bannir", "danger", async () => {
-        const minutes = Number(dur.value);
-        const body = { minutes: minutes || null, message: msg.value.trim() || "Décision de l'équipe NEXO",
-          scope: scope.concat(ip.checked ? ["ip"] : []) };
-        if (target.account_id) body.account_id = target.account_id;
-        if (target.report_id) body.report_id = target.report_id;
-        try { await api("/bans", "POST", body); toast(`${target.name} est banni`); closeSheet(); loadOverview(); if (S.page !== "home") render(); }
-        catch (e) { toast(e.message); }
-      }, act);
+      h("h3", null, `Suspendre ${a.pseudo}`, sh);
+      const f = h("div", "field", null, sh), lb = h("label", null, "Durée", f), d = h("select", "input", null, f); d.id = "ban-duree"; lb.htmlFor = d.id;
+      [[1, "1 heure"], [24, "24 heures"], [168, "7 jours"], [720, "30 jours"], [876000, "Pour toujours"]].forEach(([v, l]) => { const o = h("option", null, l, d); o.value = v; o.selected = v === 24; });
+      const msg = field("Raison, affichée à la personne", { type: "text", maxLength: 200, placeholder: "Ex. : insultes dans les signalements" }, sh);
+      const l = h("label", "check", null, sh), r = h("input", null, null, l); r.type = "checkbox"; l.appendChild(document.createTextNode("Bloquer aussi toute sa connexion Internet"));
+      const act = h("div", "actions", null, sh), b = btn("Suspendre", "danger", async () => { b.disabled = true; if (await faire(`/accounts/${a.id}/ban`, "POST", { heures: Number(d.value), message: msg.value.trim(), reseau: r.checked }, `${a.pseudo} est suspendu`)) fini(); b.disabled = false; }, act);
       btn("Annuler", "ghost", closeSheet, act);
     });
   }
 
   // ------------------------------------------------------------------ GESTION
-  function renderManage() {
-    const p = page();
-    seg(p, [["mod", "Modération"], ["ann", "Annonces"], ["ia", "IA"], ["sec", "Sécurité"]], S.sub.manage, k => { S.sub.manage = k; render(); });
-    ({ mod: manageMod, ann: manageAnn, ia: manageIA, sec: manageSec })[S.sub.manage](p);
+  function pageGestion() {
+    const onglets = { mod: ["Modération", gestionMod], ann: ["Annonces", gestionAnn], txt: ["Consignes", gestionTxt], sec: ["Sécurité", gestionSec] };
+    const p = page(), gen = S.gen;
+    seg(p, Object.entries(onglets).map(([k, x]) => [k, x[0]]), S.gestion, k => { S.gestion = k; render(); });
+    const z = h("div", "page", null, p);
+    vide(z, "Chargement…");
+    onglets[S.gestion][1](() => { if (gen !== S.gen) throw new ApiError(0, { message: "" }); z.textContent = ""; return z; }).catch(e => { if (gen === S.gen && S.token) { z.textContent = ""; rate(z, e); } });
   }
-
-  function manageMod(p) {
-    const gen = S.renderGen;
-    const c1 = card(p, "Signalements", "Envoyés depuis les paramètres du site");
-    const l1 = h("div", "list", null, c1);
-    const c2 = card(p, "Chats de ban", "Messages des personnes bannies");
-    const l2 = h("div", "list", null, c2);
-    const c3 = card(p, "Bannissements actifs");
-    const l3 = h("div", "list", null, c3);
-    api("/reports").then(j => {
-      if (gen !== S.renderGen) return;
-      if (!j.reports.length) empty(l1, "Aucun signalement à traiter.");
-      j.reports.forEach(r => {
-        const row = h("div", "row", null, l1);
-        const m = h("div", "main", null, row);
-        h("div", "title", r.pseudo || "Anonyme", m);
-        h("div", "desc", r.message, m);
-        h("div", "desc", ago(r.ts), m);
-        const side = h("div", null, null, row);
-        side.style.display = "grid"; side.style.gap = "6px";
-        btn("Traité", "sm", async () => {
-          try { await api(`/reports/${r.id}/resolve`, "POST"); row.remove(); loadOverview(); } catch (e) { toast(e.message); }
-        }, side);
-        btn("Bannir", "sm ghost", () => banForm({ report_id: r.id, account_id: r.account_id, name: r.pseudo || "l'auteur" }), side)
-          .classList.add("tone-bad");
-      });
-    }).catch(e => failed(l1, e));
-    api("/banchats").then(j => {
-      if (gen !== S.renderGen) return;
-      if (!j.chats.length) empty(l2, "Aucun message.");
-      j.chats.forEach(cht => {
-        const row = h("div", "row click", null, l2);
-        h("div", "avatar", initials(cht.pseudo), row);
-        const m = h("div", "main", null, row);
-        h("div", "title", cht.pseudo, m);
-        h("div", "desc", (cht.last && cht.last.sender === "admin" ? "Toi : " : "") + (cht.last ? cht.last.text : ""), m);
-        const side = h("div", "side", ago(cht.last_ts), row);
-        if (cht.last && cht.last.sender === "user") { h("br", null, null, side); h("span", "state tone-warn", "à répondre", side); }
-        row.addEventListener("click", () => openChat(cht));
-      });
-    }).catch(e => failed(l2, e));
-    api("/bans").then(j => {
-      if (gen !== S.renderGen) return;
-      if (!j.bans.length) empty(l3, "Personne n'est banni.");
-      const TGT = { account: "compte", identity: "appareil", ip: "réseau" };
-      j.bans.forEach(b => {
-        const row = h("div", "row", null, l3);
-        const m = h("div", "main", null, row);
-        h("div", "title", b.pseudo || "Inconnu", m);
-        const forever = b.ends_at - Date.now() > 50 * 365 * 864e5;
-        h("div", "desc", `${b.message || ""} · ${(b.targets || [b.target_type]).map(t => TGT[t] || t).join(" + ")}`, m);
-        h("div", "desc", (forever ? "Définitif" : "Jusqu'au " + dateLong(b.ends_at)) + (b.source === "auto" ? " · automatique (anti-spam)" : ""), m);
-        btn("Lever", "sm", async () => {
-          if (!confirm(`Lever le ban de ${b.pseudo || "cette personne"} ?`)) return;
-          try { await api(`/bans/${b.id}/lift`, "POST"); row.remove(); toast("Ban levé"); loadOverview(); } catch (e) { toast(e.message); }
-        }, row);
-      });
-    }).catch(e => failed(l3, e));
-  }
-
-  async function openChat(cht) {
-    let j;
-    try { j = await api(`/banchats/${encodeURIComponent(cht.key)}`); } catch (e) { toast(e.message); return; }
-    openSheet(sh => {
-      h("h3", null, `Chat avec ${cht.pseudo}`, sh);
-      h("p", "muted small", cht.banned_until ? `Banni jusqu'au ${dateLong(cht.banned_until)} · ${cht.ban_message || ""}` : "N'est plus banni.", sh);
-      const box = h("div", null, null, sh);
-      j.messages.forEach(m => {
-        const b = h("div", "bubble " + (m.sender === "admin" ? "admin" : "user"), m.text, box);
-        h("small", null, ago(m.ts), b);
-      });
-      const t = h("textarea", "input", null, sh);
-      t.maxLength = 500; t.placeholder = "Ta réponse"; t.style.marginTop = "10px"; t.style.minHeight = "80px";
-      const act = h("div", "actions", null, sh);
-      btn("Répondre", "primary", async () => {
-        if (!t.value.trim()) return;
-        try { await api(`/banchats/${encodeURIComponent(cht.key)}`, "POST", { message: t.value.trim() }); toast("Réponse envoyée"); closeSheet(); render(); }
-        catch (e) { toast(e.message); }
-      }, act);
-      if (cht.account_id) btn("Voir le compte", "", () => openAccount(cht.account_id), act);
+  const MOTIFS = { "bug-interface": "Bug de l'interface", "bug-ia": "Bug d'une IA", discrimination: "Discrimination", violation: "Violation des règles", donnees: "Données personnelles", discussion: "Une discussion" };
+  async function gestionMod(zone) {
+    const [s, b] = await Promise.all([api("/reports"), api("/bans")]), z = zone();
+    const c = card(z, "Signalements", "Ce que les gens envoient avec « Un problème ? »");
+    s.signalements.forEach(x => {
+      const r = h("div", "ev", null, c), m = h("div", "main", null, r);
+      h("div", "who", MOTIFS[x.motif] || x.motif, m); h("div", "what", x.texte, m).style.whiteSpace = "pre-wrap"; h("div", "when", `${x.pseudo || "Sans compte"} · ${ago(x.ts)}`, m);
+      const act = h("div", "actions", null, m);
+      btn("C'est réglé", "sm", async () => { if (await faire(`/reports/${x.id}/resolve`, "POST", {}, "Classé")) { render(); chargeAccueil(); } }, act);
+      if (x.compte) btn("Voir le compte", "sm ghost", () => ouvreCompte(x.compte), act);
     });
+    if (!s.signalements.length) vide(c, "Aucun signalement à traiter.");
+    const c2 = card(z, "Suspensions en cours");
+    b.bans.forEach(x => {
+      const r = h("div", "ev", null, c2), m = h("div", "main", null, r), toujours = x.fin > Date.now() + 3e11;
+      h("div", "who", x.pseudo || "Sans compte", m);
+      h("div", "what", `${x.message} · ${toujours ? "pour toujours" : "encore " + duree((x.fin - Date.now()) / 1000)}${x.auto ? " · automatique" : ""}${x.reseau ? " · toute la connexion" : ""}`, m);
+      x.chat.forEach(y => { const u = h("div", "bubble " + (y.qui === "admin" ? "admin" : "user"), y.texte, m); h("small", null, ago(y.ts), u); });
+      const act = h("div", "actions", null, m);
+      btn("Répondre", "sm", () => ecrire(`Répondre à ${x.pseudo || "cette personne"}`, "Elle verra ta réponse sur l'écran de suspension.", 500, "Envoyer", async t => { const ok = await faire(`/bans/${x.id}/chat`, "POST", { texte: t }, "Réponse envoyée"); if (ok) { render(); chargeAccueil(); } return ok; }), act);
+      btn("Lever", "sm ghost", async () => { if (await faire(`/bans/${x.id}/lift`, "POST", {}, "Suspension levée")) { render(); chargeAccueil(); } }, act);
+    });
+    if (!b.bans.length) vide(c2, "Personne n'est suspendu.");
   }
-
-  function manageAnn(p) {
-    const gen = S.renderGen;
-    const c = card(p, "Nouvelle annonce", "S'affiche sur le site (nouveautés). Une seule annonce active à la fois.");
-    const f1 = h("div", "field", null, c); h("label", null, "Titre", f1);
-    const title = h("input", "input", null, f1); title.maxLength = 120; title.placeholder = "Ex. : Nouveau modèle ZÉPHYR";
-    const f2 = h("div", "field", null, c); h("label", null, "Texte", f2);
-    const text = h("textarea", "input", null, f2); text.maxLength = 2000;
-    const f3 = h("div", "field", null, c); h("label", null, "Image (adresse https, facultatif)", f3);
-    const img = h("input", "input", null, f3); img.type = "url"; img.placeholder = "https://…";
-    btn("Publier", "primary full", async () => {
-      if (!title.value.trim()) { toast("Il faut un titre."); return; }
-      try {
-        await api("/annonces", "POST", { title: title.value.trim(), text: text.value.trim(), image: img.value.trim(), active: true });
-        toast("Annonce publiée"); render();
-      } catch (e) { toast(e.message); }
-    }, c);
-    const c2 = card(p, "Annonces publiées");
-    const l = h("div", "list", null, c2);
-    api("/annonces").then(j => {
-      if (gen !== S.renderGen) return;
-      if (!j.annonces.length) empty(l, "Aucune annonce.");
-      j.annonces.forEach(a => {
-        const row = h("div", "row", null, l);
-        const m = h("div", "main", null, row);
-        h("div", "title", a.title, m);
-        h("div", "desc", `${a.active ? "Active" : "Désactivée"} · ${ago(a.created_at)} · ${nf.format(a.views)} vue(s)`, m);
-        const side = h("div", null, null, row);
-        side.style.display = "grid"; side.style.gap = "6px";
-        btn("Vues", "sm", () => openViews(a), side);
-        btn(a.active ? "Désactiver" : "Activer", "sm ghost", async () => {
-          try { await api(`/annonces/${encodeURIComponent(a.id)}/toggle`, "POST"); render(); } catch (e) { toast(e.message); }
-        }, side);
-      });
-    }).catch(e => failed(l, e));
+  async function reduireImage(f) {                       // la photo est réduite ici : elle part plus vite, et sans sa position GPS
+    const b = await createImageBitmap(f), k = Math.min(1, 1000 / Math.max(b.width, b.height)), cv = document.createElement("canvas");
+    cv.width = Math.round(b.width * k); cv.height = Math.round(b.height * k);
+    cv.getContext("2d").drawImage(b, 0, 0, cv.width, cv.height);
+    return cv.toDataURL("image/jpeg", .85);
   }
-  async function openViews(a) {
-    let j;
-    try { j = await api(`/annonces/${encodeURIComponent(a.id)}/views`); } catch (e) { toast(e.message); return; }
-    openSheet(sh => {
-      h("h3", null, `Vues de « ${a.title} »`, sh);
-      h("p", "muted small", `${nf.format(j.views.length)} personne(s)`, sh);
-      const l = h("div", "list", null, sh);
-      if (!j.views.length) empty(l, "Personne ne l'a encore vue.");
-      j.views.forEach(v => {
-        const r = h("div", "row", null, l);
-        h("div", "avatar", initials(v.pseudo), r);
-        const m = h("div", "main", null, r);
-        h("div", "title", v.pseudo || "Anonyme", m);
-        h("div", "side", ago(v.ts), r);
+  async function gestionAnn(zone, deja) {
+    const j = deja || await api("/annonces"), z = zone(), c = card(z, "Nouvelle annonce", "Elle s'affiche une fois à chaque personne. La précédente est remplacée.");
+    const ti = field("Titre", { type: "text", maxLength: 80 }, c), f = h("div", "field", null, c), lb = h("label", null, "Texte", f), te = h("textarea", "input", null, f); te.id = "ann-texte"; lb.htmlFor = te.id; te.maxLength = 1500;
+    const im = field("Image (facultatif)", { type: "file", accept: "image/png,image/jpeg,image/webp" }, c), act = h("div", "actions", null, c);
+    const b = btn("Publier", "primary", async () => {
+      if (!ti.value.trim() || !te.value.trim()) { toast("Il faut un titre et un texte."); return; }
+      b.disabled = true;
+      let image; try { image = im.files[0] ? await reduireImage(im.files[0]) : undefined; } catch (e) { toast("Cette image ne s'ouvre pas."); b.disabled = false; return; }
+      if (await faire("/annonces", "POST", { titre: ti.value.trim(), texte: te.value.trim(), image }, "Annonce publiée")) render();
+      b.disabled = false;
+    }, act);
+    const c2 = card(z, "Annonces");
+    j.annonces.forEach(x => {
+      const r = h("div", "ev", null, c2), m = h("div", "main", null, r), w = h("div", "who", x.titre + " ", m); if (x.active) h("span", "state tone-good", "Affichée", w);
+      h("div", "what", x.texte, m).style.whiteSpace = "pre-wrap";
+      if (/^data:image\//.test(x.image || "")) { const g = h("img", "ann-img", null, m); g.alt = ""; g.src = x.image; }
+      h("div", "when", `${ago(x.ts)} · ${s_(x.vues, "vue")}`, m);
+      const a2 = h("div", "actions", null, m);
+      btn(x.active ? "Masquer" : "Afficher", "sm", async () => { if (await faire(`/annonces/${x.id}`, "PUT", { active: !x.active })) render(); }, a2);
+      if (x.vues) btn("Qui l'a vue", "sm ghost", async () => { const v = await faire(`/annonces/${x.id}/views`); if (v) openSheet(sh => { h("h3", null, "Qui l'a vue", sh); v.vues.forEach(y => { const q = h("div", "row", null, sh); h("div", "main", y.pseudo || "Sans compte", q); h("div", "side", ago(y.ts), q); }); }); }, a2);
+      btn("Effacer", "sm ghost", () => confirmer("Effacer cette annonce ?", x.titre, "Effacer", async () => { if (await faire(`/annonces/${x.id}`, "DELETE", undefined, "Annonce effacée")) { closeSheet(); render(); } }), a2);
+    });
+    if (!j.annonces.length) vide(c2, "Aucune annonce.");
+  }
+  async function gestionTxt(zone) {
+    const j = await api("/prompts"), z = zone(), c = card(z, "Les consignes des IA", "Ce que chaque IA lit avant de répondre. Un changement marche tout de suite.");
+    j.prompts.forEach(x => {
+      const r = h("div", "row click", null, c), m = h("div", "main", null, r), t = h("div", "title", x.nom + " ", m); if (x.change) h("span", "state", "Modifié", t);
+      h("div", "desc", `${nombre(x.texte.length)} caractères`, m);
+      r.addEventListener("click", () => {
+        ecrire(x.nom, "Garde les mots entre accolades, comme {date} : le serveur les remplace.", 16000, "Enregistrer", async t2 => { const ok = await faire(`/prompts/${x.id}`, "PUT", { texte: t2 }, "Consignes enregistrées"); if (ok) render(); return ok; }, x.texte);
+        if (x.change) btn("Texte de départ", "ghost", async () => { if (await faire(`/prompts/${x.id}`, "DELETE", undefined, "Texte de départ remis")) { closeSheet(); render(); } }, document.querySelector(".sheet .actions"));
       });
     });
+    const c2 = card(z, "Dossiers de connaissances", "L'IA voit seulement ces noms et ouvre celui qu'il lui faut. Ils sont écrits dans le serveur.");
+    j.dossiers.forEach(x => { const r = h("div", "row", null, c2); h("div", "main", x, r); });
   }
-
-  function manageIA(p) {
-    const gen = S.renderGen;
-    const c = card(p, "État des IA");
-    const box = h("div", null, null, c);
-    const act = h("div", "actions", null, c);
-    api("/models").then(j => {
-      if (gen !== S.renderGen) return;
-      renderModels(box, j.models);
-      Object.keys(j.models).forEach(k => {
-        const m = j.models[k];
-        if (!m.enabled) return;
-        if (!m.download || m.download.state !== "ready" || ["fred", "haywen"].includes(m.role)) return;
-        if (m.loaded) btn(`Éteindre ${m.name}`, "sm", async () => {
-          try { await api(`/models/${k}/unload`, "POST"); toast(`${m.name} éteinte`); render(); } catch (e) { toast(e.message); }
-        }, act);
-        else btn(`Réveiller ${m.name}`, "sm", async ev => {
-          ev.target.disabled = true; ev.target.textContent = "Réveil…";
-          try { await api(`/models/${k}/load`, "POST"); toast(`${m.name} réveillée`); render(); }
-          catch (e) { toast(e.message); ev.target.disabled = false; }
-        }, act);
-      });
-    }).catch(e => failed(box, e));
-    const c2 = card(p, "Prompts système", "Un prompt par rôle : il sert à toutes ses versions. La date, l'heure et la sécurité sont ajoutées automatiquement.");
-    const pbox = h("div", null, null, c2);
-    api("/prompts").then(j => {
-      if (gen !== S.renderGen) return;
-      Object.keys(j.prompts).forEach(k => {
-        const pr = j.prompts[k];
-        h("div", "section-title", (ROLES[k] || [k])[0] + (pr.custom ? " · modifié" : ""), pbox);
-        const t = h("textarea", "input", null, pbox);
-        t.value = pr.text; t.style.minHeight = "150px"; t.setAttribute("aria-label", "Prompt de " + (ROLES[k] || [k])[0]);
-        const a = h("div", "actions", null, pbox);
-        a.style.marginTop = "8px";
-        btn("Enregistrer", "sm primary", async () => {
-          try { await api(`/prompts/${k}`, "PUT", { text: t.value }); toast("Prompt enregistré"); render(); } catch (e) { toast(e.message); }
-        }, a);
-        if (pr.custom) btn("Remettre l'original", "sm", async () => {
-          try { await api(`/prompts/${k}`, "DELETE"); toast("Prompt d'origine remis"); render(); } catch (e) { toast(e.message); }
-        }, a);
-        const prev = btn("Voir le prompt complet", "sm ghost", () => { pre.hidden = !pre.hidden; }, a);
-        prev.setAttribute("aria-expanded", "false");
-        const pre = h("pre", "prompt", pr.preview, pbox);
-        pre.hidden = true;
-      });
-    }).catch(e => failed(pbox, e));
-  }
-
-  function manageSec(p) {
-    const gen = S.renderGen;
-    const o = S.overview || {};
-    const c0 = card(p, "Maintenance", "Le site affiche « NEXO est en maintenance » et les IA ne répondent plus.");
-    const sw = h("label", "switch", null, c0.head);
-    const inp = h("input", null, null, sw); inp.type = "checkbox"; inp.checked = !!o.maintenance; inp.setAttribute("aria-label", "Maintenance");
-    h("span", null, null, sw);
-    inp.addEventListener("change", async () => {
-      try { await api("/maintenance", "POST", { on: inp.checked }); toast(inp.checked ? "Maintenance activée" : "Maintenance terminée"); loadOverview(); }
-      catch (e) { toast(e.message); inp.checked = !inp.checked; }
+  async function gestionSec(zone) {
+    const [s, d] = await Promise.all([api("/security"), api("/auth/appareils")]), z = zone();
+    tuiles(z, [["Demandes refusées", nombre(Object.values(s.refuses).reduce((a, b) => a + b, 0)), "depuis le lancement"], ["Attaques", nombre(s.attaques_7j), "sur 7 jours"], ["Suspensions", nombre(s.suspensions_7j), "sur 7 jours"], ["Robots bloqués", nombre(s.robots), "en ce moment"]]);
+    const c = card(z, "Connexions ignorées", "Elles ont envoyé beaucoup trop de demandes. Leur adresse n'est pas connue, seulement son empreinte.");
+    s.prison.forEach(x => { const r = h("div", "row", null, c); h("div", "main", `Empreinte ${x.reseau}`, r); h("div", "side", `encore ${duree(x.reste_s)}`, r); });
+    if (!s.prison.length) vide(c, "Aucune."); else btn("Tout libérer", "sm", async () => { if (await faire("/security/liberer", "POST", {}, "Libérées")) render(); }, h("div", "actions", null, c));
+    const c2 = card(z, "Tes appareils", "Ils peuvent ouvrir Analytique avec ton premier code");
+    d.appareils.forEach(x => {
+      const r = h("div", "row", null, c2), m = h("div", "main", null, r); h("div", "title", x.nom + (x.moi ? " (celui-ci)" : ""), m); h("div", "desc", `Vu ${ago(x.vu)}`, m);
+      if (!x.moi) btn("Oublier", "sm", async () => { if (await faire(`/auth/appareils/${x.id}`, "DELETE", undefined, "Appareil oublié")) render(); }, r);
     });
-    const c1 = card(p, "Protections actives");
-    const kv = h("dl", "kv", null, c1);
-    const c2 = card(p, "Blocages depuis le démarrage");
-    const kv2 = h("dl", "kv", null, c2);
-    const c3 = card(p, "Incidents récents");
-    const l3 = h("div", "list", null, c3);
-    api("/security").then(j => {
-      if (gen !== S.renderGen) return;
-      const L = j.limits;
-      const add = (k, v, box) => { h("dt", null, k, box || kv); h("dd", null, v, box || kv); };
-      add("Par appareil", `${L.per_client.requests} messages / ${L.per_client.window_s} s`);
-      add("Par connexion Internet", `${L.per_ip.requests} messages / ${L.per_ip.window_s} s`);
-      add("Tout le serveur", `${L.per_subnet.requests} messages / ${L.per_subnet.window_s} s`);
-      add("Serveur plein", `plus de ${L.breaker.requests} messages / ${L.breaker.window_s} s → ${L.breaker_cooldown_s ? `pause ${L.breaker_cooldown_s} s` : "chacun patiente"}`);
-      add("Ban automatique", `${L.auto_ban.strikes} blocages en ${L.auto_ban.window_s / 60} min → ${L.auto_ban.ban_s / 60} min`);
-      add("Mémoire des IA", `${go(L.memory_budget_mb)} → coupure ${L.memory_cooldown_s} s`);
-      add("Charge actuelle", `${j.breaker.load} / ${L.breaker.requests} messages dans la dernière minute`);
-      const B = { heavy: "Messages trop rapides", light: "Lectures trop rapides", action: "Actions trop rapides", flood: "Inondation (flood)",
-        resume: "Reprises trop rapides", admin: "Codes ou sessions refusés", body: "Requêtes trop grosses",
-        origin: "Autres sites refusés", network: "Connexion trop active", server: "Serveur trop demandé" };
-      const keys = Object.keys(j.blocks);
-      if (!keys.length) add("Aucun", "Personne n'a été bloqué", kv2);
-      keys.forEach(k => add(B[k] || k, nf.format(j.blocks[k]), kv2));
-      if (!j.recent.length) empty(l3, "Aucun incident. 👍");
-      j.recent.forEach(e => evRow(e, l3));
-    }).catch(e => failed(kv, e));
-    const c4 = card(p, "Ton compte unique", "3 passages, un code chacun. Personne d'autre ne peut créer de compte.");
-    const devs = h("div", "list", null, c4);
-    api("/auth/appareils").then(j => {
-      if (gen !== S.renderGen) return;
-      j.appareils.forEach(d => {
-        const r = h("div", "row", null, devs), m = h("div", "main", null, r);
-        h("div", "title", d.nom || "Appareil", m);
-        h("div", "desc", `${d.actuel ? "Cet appareil" : "Vu " + ago(d.vu_at)} · connu jusqu'au ${dateLong(d.expire_at).replace(/ à .*/, "")}`, m);
-        if (!d.actuel) btn("Oublier", "sm ghost", async () => {
-          try { await api(`/auth/appareils/${encodeURIComponent(d.id)}`, "DELETE"); r.remove(); toast("Appareil oublié"); } catch (e) { toast(e.message); }
-        }, r).classList.add("tone-bad");
-      });
-    }).catch(e => failed(devs, e));
-    const a = h("div", "actions", null, c4);
-    btn("Changer mes 3 codes", "", changeCodes, a);
-    btn("Verrouiller", "", () => lock(""), a);
-    btn("Se déconnecter et oublier cet appareil", "ghost", async () => {
-      if (!confirm("Il faudra repasser les 3 codes sur cet appareil. Continuer ?")) return;
-      try { await api("/auth/quitter", "POST", { oublier: true }); } catch (e) { /* on l'oublie ici de toute façon */ }
-      keep({ appareil: "" });
-      lock("");
-    }, a).classList.add("tone-bad");
-    h("p", "muted small", `Serveur : ${S.url}`, c4);
+    const c3 = card(z, "Serveur"), k = h("dl", "kv", null, c3), sv = s.sauvegarde;
+    [["Base de données", `${nf.format(s.base_mo)} Mo`], ["Dernière copie", sv ? (typeof sv === "number" ? ago(sv) : typeof sv === "string" ? sv : sv.ts ? ago(sv.ts) : "faite") : "la première sera faite cette nuit"]].forEach(([x, y]) => { h("dt", null, x, k); h("dd", null, y, k); });
+    const c4 = card(z, `Ton compte : ${S.name || "administrateur"}`), act = h("div", "actions", null, c4);
+    btn("Changer mes codes", "", changerCodes, act);
+    btn("Verrouiller", "", () => lock("Verrouillé."), act);
+    btn("Se déconnecter et oublier cet appareil", "ghost", () => lock("Cet appareil est oublié.", true), act);
   }
-
-  function changeCodes() {
+  function changerCodes() {
     openSheet(sh => {
-      h("h3", null, "Changer mes 3 codes", sh);
-      h("p", "muted small", "Les autres appareils devront repasser les 3 codes.", sh);
-      const mk = (label, type) => {
-        const f = h("div", "field", null, sh), lb = h("label", null, label, f), i = h("input", "input", null, f);
-        i.type = type; i.autocomplete = "off"; i.maxLength = 64; i.spellcheck = false;
-        i.id = "cc-" + label.replace(/\W/g, ""); lb.htmlFor = i.id;
-        return i;
-      };
-      const olds = [1, 2, 3].map(n => mk(`Code ${n} actuel`, "password")), news = [1, 2, 3].map(n => mk(`Nouveau code ${n}`, "text"));
-      const err = h("div", "error-text", "", sh);
-      const act = h("div", "actions", null, sh);
+      h("h3", null, "Changer tes 3 codes", sh); h("p", "muted small", "Tes autres appareils devront refaire les 3 passages.", sh);
+      const a = [1, 2, 3].map(n => field(`Code actuel ${n}`, {}, sh)), b = [1, 2, 3].map(n => field(`Nouveau code ${n}`, { type: "text" }, sh)), err = h("div", "error-text", null, sh), act = h("div", "actions", null, sh);
       const ok = btn("Changer", "primary", async () => {
-        ok.disabled = true; err.textContent = "";
-        try {
-          await api("/auth/changer", "POST", { actuels: olds.map(i => i.value.trim()), nouveaux: news.map(i => i.value.trim()) }, true);
-          closeSheet(); toast("Tes codes sont changés"); render();
-        } catch (e) { err.textContent = e.message; }
+        const codes = b.map(i => i.value.trim());
+        if (codes.some(c => c.length < L.min)) { err.textContent = `Chaque code doit avoir ${L.min} caractères ou plus.`; return; }
+        ok.disabled = true;
+        try { await api("/auth/changer", "POST", { anciens: a.map(i => i.value.trim()), codes }); toast("Codes changés : note-les bien"); closeSheet(); render(); } catch (e) { err.textContent = e.message; }
         ok.disabled = false;
       }, act);
       btn("Annuler", "ghost", closeSheet, act);
     });
   }
 
-  // ------------------------------------------------------------------ redimensionnement
-  let rz = 0, lastW = window.innerWidth;
-  window.addEventListener("resize", () => {
-    if (Math.abs(window.innerWidth - lastW) < 40) return;
-    lastW = window.innerWidth;
-    clearTimeout(rz);
-    rz = setTimeout(() => { if (S.token && S.page === "stats") render(); }, 250);
-  });
-
-  // ------------------------------------------------------------------ démarrage
-  try {                                                   // page rechargée : la session continue si elle est récente
-    const x = JSON.parse(sessionStorage.getItem(SESSION) || "null");
-    if (x && Date.now() - x.vu < ABSENCE && stored().url) { S.url = stored().url; S.token = x.t; $("f-url").value = S.url; startApp(); return; }
-  } catch (e) { /* session illisible : on repasse par le code */ }
-  start();
+  // ------------------------------------------------------------------ départ
+  let avant = null;
+  try { avant = JSON.parse(sessionStorage.getItem(SESSION) || "null"); } catch (e) { /* rien */ }
+  if (avant && avant.t && Date.now() - avant.vu < ABSENCE) { S.url = stored().url || "https://api.nexoagi.fr"; S.token = avant.t; S.name = avant.n || ""; startApp(); }
+  else start();
+  let largeur = window.innerWidth, rt = 0;
+  window.addEventListener("resize", () => { if (window.innerWidth === largeur) return; largeur = window.innerWidth; clearTimeout(rt); rt = setTimeout(() => { if (S.token && !$("sheet-root").firstChild && ["accueil", "depenses"].includes(S.page)) render(); }, 250); });
 })();

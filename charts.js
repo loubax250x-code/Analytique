@@ -110,7 +110,8 @@
     const { box, tip, series } = frame(container, opts);
     const W = Math.max(280, box.clientWidth || container.clientWidth || 320);
     const H = opts.height || 190;
-    const m = { l: 34, r: 6, t: 8, b: 22 };
+    const m = { l: opts.left || 34, r: 6, t: 8, b: 22 };
+    const val = opts.fmtV || (v => nf.format(v));
     const n = opts.labels.length;
     const totals = opts.labels.map((_, i) => series.reduce((a, s) => a + (s.values[i] || 0), 0));
     const { max, step } = niceMax(Math.max(...totals, 0), 4);
@@ -120,7 +121,7 @@
       const y = m.t + ph - (v / max) * ph;
       if (v > 0) el("line", { x1: m.l, x2: W - m.r, y1: y, y2: y, class: "gridline" }, svg);
       const t = el("text", { x: m.l - 6, y: y + 4, "text-anchor": "end" }, svg);
-      t.textContent = compact(v);
+      t.textContent = opts.fmtY ? opts.fmtY(v) : compact(v);
     }
     el("line", { x1: m.l, x2: W - m.r, y1: m.t + ph, y2: m.t + ph, class: "baseline" }, svg);
     const band = pw / n;
@@ -144,19 +145,19 @@
         else el("rect", { x, y: y1, width: bw, height: hh, fill: css(o.s.color) }, g);
       });
       if (i % every === 0 || i === n - 1) {
-        if (i === n - 1 && i % every !== 0 && (i % every) < every * 0.6) { /* évite deux étiquettes collées */ }
+        if (i === n - 1 && i % every !== 0 && (i % every) < every * 0.9) { /* évite deux étiquettes collées */ }
         else {
           const t = el("text", { x: x + bw / 2, y: H - 6, "text-anchor": "middle" }, svg);
           t.textContent = opts.fmtLabel ? opts.fmtLabel(opts.labels[i], i) : opts.labels[i];
         }
       }
       const hit = el("rect", { x: m.l + band * i, y: m.t, width: band, height: ph, class: "hit", tabindex: "0",
-        "aria-label": `${opts.fmtLong ? opts.fmtLong(opts.labels[i]) : opts.labels[i]} : ${totals[i]}` }, svg);
+        "aria-label": `${opts.fmtLong ? opts.fmtLong(opts.labels[i]) : opts.labels[i]} : ${val(totals[i])}` }, svg);
       groups.push(g);
       const show = (ev) => {
         groups.forEach((gg, k) => gg.classList.toggle("dim", k !== i));
-        const rows = series.map(s => ({ color: s.color, name: s.name, value: nf.format(s.values[i] || 0) }));
-        if (series.length > 1) rows.push({ color: "--text-2", name: "total", value: nf.format(totals[i]) });
+        const rows = series.map(s => ({ color: s.color, name: s.name, value: val(s.values[i] || 0) }));
+        if (series.length > 1) rows.push({ color: "--text-2", name: "total", value: val(totals[i]) });
         fillTip(tip, opts.fmtLong ? opts.fmtLong(opts.labels[i]) : opts.labels[i], rows);
         const r = box.getBoundingClientRect();
         const px = ev && ev.clientX != null ? ev.clientX - r.left : (x + bw / 2) * (r.width / W);
@@ -171,7 +172,7 @@
     svg.addEventListener("pointerleave", hide);
     svg.addEventListener("focusout", hide);
     tableView(container, opts, opts.labels.map((l, i) =>
-      [opts.fmtLong ? opts.fmtLong(l) : l].concat(opts.series.map(s => nf.format(s.values[i] || 0)))));
+      [opts.fmtLong ? opts.fmtLong(l) : l].concat(opts.series.map(s => val(s.values[i] || 0)))));
   }
 
   /* ------------------------------------------------------------ lignes */
