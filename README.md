@@ -1,6 +1,6 @@
 # Analytique NEXO
 
-Le tableau de bord du serveur NEXO (dossier `serveur/` du dépôt `Nexo-test-`). Une page simple, sans bibliothèque, qui marche sur téléphone et sur ordinateur.
+Le tableau de bord du serveur NEXO. Une page simple, sans bibliothèque, qui marche sur téléphone et sur ordinateur.
 
 ## Les pages
 
@@ -17,11 +17,11 @@ Le contenu des messages n'apparaît nulle part : le serveur ne l'enregistre pas.
 
 ## Première connexion
 
-1. Sur la machine du serveur : `python3 serveur.py code-admin`. Le code marche une seule fois, pendant 1 heure.
+1. Sur la machine du serveur : `python3 serveur_nexo.py code-admin`. Le code marche une seule fois, pendant 1 heure.
 2. Ouvrir Analytique, entrer ce code, puis choisir un pseudo et 3 codes différents. Il faut les noter : personne ne peut les redonner.
 3. Les fois suivantes, sur un appareil connu, le premier code suffit. Sur un nouvel appareil, il faut les 3.
 
-L'adresse du serveur se change sur l'écran de connexion. Par défaut : `https://api.nexoagi.fr`. L'adresse de ce site doit être dans `SITES_ADMIN`, dans `serveur/reglages.py`.
+L'adresse du serveur se change sur l'écran de connexion. Par défaut : `https://api.nexoagi.fr`. L'adresse de ce site doit être dans `SITES_ADMIN`, dans les réglages du serveur.
 
 ## Sécurité
 

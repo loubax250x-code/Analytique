@@ -165,7 +165,7 @@
     let e;
     try { e = await api("/auth/etat", "GET", undefined, true); }
     catch (err) {
-      return screen("off", "Serveur injoignable", err.status === 403 ? "Ce serveur n'accepte pas ce site. Ajoute son adresse dans SITES_ADMIN, dans reglages.py."
+      return screen("off", "Serveur injoignable", err.status === 403 ? "Ce serveur n'accepte pas ce site. Ajoute son adresse dans SITES_ADMIN, dans les réglages du serveur."
         : err.status === 429 ? err.message : "Vérifie que le serveur NEXO est lancé et que le tunnel Cloudflare marche.", { error, other: ["Réessayer", () => start()] });
     }
     L.min = e.code_min || 8;
@@ -174,7 +174,7 @@
     askPassage(1, "", error);
   }
   function askCreate(e, error) {
-    if (!e.creation) return screen("closed", "Aucun compte pour l'instant", "Sur la machine du serveur, lance : python3 serveur.py code-admin. Il te donne un code qui marche une seule fois, pendant 1 heure.", { error, other: ["J'ai mon code", () => start()] });
+    if (!e.creation) return screen("closed", "Aucun compte pour l'instant", "Sur la machine du serveur, lance : python3 serveur_nexo.py code-admin. Il te donne un code qui marche une seule fois, pendant 1 heure.", { error, other: ["J'ai mon code", () => start()] });
     screen("create", "Crée ton compte unique", `C'est le seul compte : ensuite, personne ne pourra en créer un autre. Choisis 3 codes différents de ${L.min} caractères ou plus, et note-les.`, { btn: "Créer mon compte", error });
     L.install = field("Code d'installation (donné par le serveur)", { type: "text", placeholder: "XXXX-XXXX-XXXX-XXXX" });
     L.name = field("Ton pseudo", { type: "text", maxLength: 24 });
@@ -439,7 +439,7 @@
       j.comptes.forEach(x => { const r = h("div", "row click", null, c5), m = h("div", "main", null, r); h("div", "title", x.pseudo, m); h("div", "desc", s_(x.demandes, "demande"), m); h("div", "side", usd(x.cout), r); r.addEventListener("click", () => ouvreCompte(x.id)); });
       if (!j.comptes.length) vide(c5, "Rien pour l'instant.");
       if (j.mois.length > 1) NexoCharts.columns(h("div", null, null, card(p, "Mois par mois")), { title: "Dépenses par mois", xTitle: "Mois", left: 46, labels: j.mois.map(x => x.mois), fmtLabel: moisCourt, fmtLong: moisCourt, fmtV: usd, fmtY: v => v.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) + " $", series: [{ name: "Dépenses", color: "--s1", values: j.mois.map(x => x.cout) }] });
-      const c6 = card(p, "Prix des API", "Pour 1 million de tokens, réglés dans reglages.py");
+      const c6 = card(p, "Prix des API", "Pour 1 million de tokens, réglés dans le serveur");
       table(c6, ["IA", "Lu", "Déjà lu", "Écrit"], j.prix.filter(x => x.prix.megapixel == null).flatMap(x => [[iaNom(x.id), prix(x.prix.entree), prix(x.prix.cache), prix(x.prix.sortie)]].concat(x.plein ? [[iaNom(x.id) + ", heures pleines", prix(x.plein.entree), prix(x.plein.cache), prix(x.plein.sortie)]] : [])));
       j.prix.filter(x => x.prix.megapixel != null).forEach(x => h("p", "note", `${iaNom(x.id)} : ${prix(x.prix.megapixel)} par mégapixel, donc le même prix en Faible, Moyen et Élevé. Une image fait un peu moins de 1 mégapixel.`, c6));
       h("p", "note", "Le total exact est sur les sites de Groq, DeepSeek et fal.ai. Ici, c'est calculé par ton serveur à partir des tokens qu'ils annoncent.", c6);
@@ -492,7 +492,7 @@
     const c4 = card(p, "Proches de leur limite", "60 % ou plus");
     j.proches.forEach(x => { const r = h("div", "row click", null, c4), m = h("div", "main", null, r); h("div", "title", x.pseudo, m); jauge(m, x.utilise, x.max, `${iaNom(x.ia)} : ${nombre(x.utilise)} sur ${unite(x.ia, x.max)}`); r.addEventListener("click", () => ouvreCompte(x.compte)); });
     if (!j.proches.length) vide(c4, "Personne pour l'instant.");
-    const a = j.anti_contournement, c5 = card(p, "Contre les tricheurs", "Réglé dans reglages.py"), k = h("dl", "kv", null, c5);
+    const a = j.anti_contournement, c5 = card(p, "Contre les tricheurs", "Réglé dans le serveur"), k = h("dl", "kv", null, c5);
     [["Limites comptées", "par appareil, par compte et par connexion Internet, en même temps"], ["Nouveaux comptes", `tous ceux créés aujourd'hui sur une même connexion partagent ${s_(a.compte_du_jour, "limite")}`], ["Dès le lendemain", `une connexion a droit à ${s_(a.compte_ancien, "limite")}`],
       ["Créations", `${s_(a.comptes_reseau, "compte")} par connexion et ${s_(a.comptes_jour, "compte")} en tout, par jour`]].forEach(([x, y]) => { h("dt", null, x, k); h("dd", null, y, k); });
   }
@@ -727,7 +727,7 @@
         if (x.change) btn("Texte de départ", "ghost", async () => { if (await faire(`/prompts/${x.id}`, "DELETE", undefined, "Texte de départ remis")) { closeSheet(); render(); } }, document.querySelector(".sheet .actions"));
       });
     });
-    const c2 = card(z, "Dossiers de connaissances", "L'IA voit seulement ces noms et ouvre celui qu'il lui faut. Ils sont dans le dossier connaissances/ du serveur.");
+    const c2 = card(z, "Dossiers de connaissances", "L'IA voit seulement ces noms et ouvre celui qu'il lui faut. Ils sont écrits dans le serveur.");
     j.dossiers.forEach(x => { const r = h("div", "row", null, c2); h("div", "main", x, r); });
   }
   async function gestionSec(zone) {
